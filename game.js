@@ -1,4 +1,4 @@
-import * as THREE from './vendor/three.module.min.js?v=20261209224759';
+import * as THREE from './vendor/three.module.min.js?v=20261209231752';
 
 const V = window.APP_VERSION;
 const $ = id => document.getElementById(id);
@@ -9,10 +9,12 @@ const PERFECT = 0.09;        // perfect: +-90 ms
 const EARLY_GOOD = 0.13;     // good if up to 130 ms early (was 150)
 const LATE_GOOD = 0.25;      // good if up to 250 ms late (was 150)
 const EARLY_PEN = 0.12;      // swiping through a note 130-250 ms early = "troppo presto"
-const BLADE_W = 34;          // blade half-width in screen px around the swipe (was 8)
+const BLADE_W = 48;          // blade half-width in screen px around the swipe (v3 8, v4 34)
+const MIN_HALF = 40;         // minimum note half-size for the hitbox (v4 34)
+const EDGE_BONUS = 0.6;      // up to +60% hitbox for notes near the extreme left/right sides and corners
 // v4: the hit plane (perfect depth) is moved deeper into the corridor, so the perfect moment happens
 // while the block is still farther away. Audio timing is unchanged: the block is at HIT_Z exactly at n.t.
-const HIT_Z = -12;
+const HIT_Z = -6;   // v5: halfway between v3 (0) and v4 (-12)
 const SPAWN_Z = -75, CAM_D = 22, FOV = 30;            // narrow FOV -> notes keep their size near the hit plane
 const MAX_NOTES = 64, MAX_SHARDS = 48, MAX_PARTS = 700, MAX_FLASH = 8;
 
@@ -349,6 +351,7 @@ function cutSegment(ax, ay, bx, by, perfMs) {
   const T = songTime(perfMs);
 
   const ang = Math.atan2(-(by - ay), bx - ax);
+  const cands = [];
   for (let i = nextIdx; i < notes.length; i++) {
     const n = notes[i];
     const dt = T - n.t;
@@ -357,11 +360,25 @@ function cutSegment(ax, ay, bx, by, perfMs) {
     const z = noteZ(-dt);
     const [cx, cy] = screenAt(n, z);
     const sizePx = noteScreenSize(n, z);
-    const r = Math.max(sizePx * 0.5, 34) + BLADE_W;      // note's on-screen half size (min 30 px) + blade width
-    if (segDist(cx, cy, ax, ay, bx, by) > r) continue;
-    if (dt >= -EARLY_GOOD) hit(n, Math.abs(dt), ang);
-    else if (!n.pen) { n.pen = true; errors++; breakCombo('TROPPO PRESTO'); }
+    const r = (Math.max(sizePx * 0.5, MIN_HALF) + BLADE_W) * edgeBonus(cx, cy);
+    const d = segDist(cx, cy, ax, ay, bx, by);
+    if (d > r) continue;
+    cands.push({ n, dt, cost: d / r + Math.abs(dt) / LATE_GOOD });
   }
+  if (!cands.length) return;
+  // one swipe = at most one note: the closest in space and timing (doubles are two notes at the same time,
+  // but a single blade can't be in two places; the second finger handles the other one)
+  cands.sort((a, b) => ((a.dt < -EARLY_GOOD) - (b.dt < -EARLY_GOOD)) || (a.cost - b.cost));   // hittable notes before 'too early' ones
+  const { n, dt } = cands[0];
+  if (dt >= -EARLY_GOOD) hit(n, Math.abs(dt), ang);
+  else if (!n.pen) { n.pen = true; errors++; breakCombo('TROPPO PRESTO'); }
+}
+// extra hitbox near the extreme sides/corners: 0 in the central 55% of the screen, up to EDGE_BONUS at 80% toward
+// the left/right sides or the top/bottom edges (the outermost chart notes sit around 78-80%)
+function edgeBonus(cx, cy) {
+  const ex = Math.abs(cx - L.w / 2) / (L.w / 2), ey = Math.abs(cy - L.h / 2) / (L.h / 2);
+  const r = Math.max(ex, ey);                 // closeness to the nearest screen edge (sides or top/bottom corners)
+  return 1 + EDGE_BONUS * Math.min(1, Math.max(0, (r - 0.55) / 0.25));   // 0 inside 55%, full +60% at 80%
 }
 
 // ---------- gameplay ----------
