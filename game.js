@@ -1,11 +1,18 @@
-import * as THREE from './vendor/three.module.min.js?v=20261209222757';
+import * as THREE from './vendor/three.module.min.js?v=20261209224759';
 
 const V = window.APP_VERSION;
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 
 // ---------- tuning ----------
-const PERFECT = 0.09, GOOD = 0.15, EARLY_PEN = 0.12;   // timing windows (s)
+const PERFECT = 0.09;        // perfect: +-90 ms
+const EARLY_GOOD = 0.13;     // good if up to 130 ms early (was 150)
+const LATE_GOOD = 0.25;      // good if up to 250 ms late (was 150)
+const EARLY_PEN = 0.12;      // swiping through a note 130-250 ms early = "troppo presto"
+const BLADE_W = 34;          // blade half-width in screen px around the swipe (was 8)
+// v4: the hit plane (perfect depth) is moved deeper into the corridor, so the perfect moment happens
+// while the block is still farther away. Audio timing is unchanged: the block is at HIT_Z exactly at n.t.
+const HIT_Z = -12;
 const SPAWN_Z = -75, CAM_D = 22, FOV = 30;            // narrow FOV -> notes keep their size near the hit plane
 const MAX_NOTES = 64, MAX_SHARDS = 48, MAX_PARTS = 700, MAX_FLASH = 8;
 
@@ -171,10 +178,10 @@ function layout() {
   corridorMat.uniforms.uCell.value = fw / 10;
   const band = 0.22, t = 0.02;
   const strips = [
-    [-L.wallX + t, (L.floorY + L.ceilY) / 2, 0, t * 2, fh, band],          // left wall
-    [L.wallX - t, (L.floorY + L.ceilY) / 2, 0, t * 2, fh, band],           // right wall
-    [0, L.floorY + t, 0, fw, t * 2, band],                                 // floor
-    [0, L.ceilY - t, 0, fw, t * 2, band],                                  // ceiling
+    [-L.wallX + t, (L.floorY + L.ceilY) / 2, HIT_Z, t * 2, fh, band],          // left wall
+    [L.wallX - t, (L.floorY + L.ceilY) / 2, HIT_Z, t * 2, fh, band],           // right wall
+    [0, L.floorY + t, HIT_Z, fw, t * 2, band],                                 // floor
+    [0, L.ceilY - t, HIT_Z, fw, t * 2, band],                                  // ceiling
   ];
   strips.forEach((q, i) => { tmpM.compose(tmpP.set(q[0], q[1], q[2]), IDQ, tmpS.set(q[3], q[4], q[5])); depthRef.setMatrixAt(i, tmpM); });
   depthRef.instanceMatrix.needsUpdate = true;
@@ -340,15 +347,19 @@ function segDist(px, py, ax, ay, bx, by) {
 }
 function cutSegment(ax, ay, bx, by, perfMs) {
   const T = songTime(perfMs);
-  const r = L.ns * 0.68 + 8;
+
   const ang = Math.atan2(-(by - ay), bx - ax);
   for (let i = nextIdx; i < notes.length; i++) {
     const n = notes[i];
     const dt = T - n.t;
-    if (dt < -(GOOD + EARLY_PEN)) break;
-    if (n.state || dt > GOOD) continue;
-    if (segDist(n.sx, n.sy, ax, ay, bx, by) > r) continue;
-    if (Math.abs(dt) <= GOOD) hit(n, Math.abs(dt), ang);
+    if (dt < -(EARLY_GOOD + EARLY_PEN)) break;
+    if (n.state || dt > LATE_GOOD) continue;
+    const z = noteZ(-dt);
+    const [cx, cy] = screenAt(n, z);
+    const sizePx = noteScreenSize(n, z);
+    const r = Math.max(sizePx * 0.5, 34) + BLADE_W;      // note's on-screen half size (min 30 px) + blade width
+    if (segDist(cx, cy, ax, ay, bx, by) > r) continue;
+    if (dt >= -EARLY_GOOD) hit(n, Math.abs(dt), ang);
     else if (!n.pen) { n.pen = true; errors++; breakCombo('TROPPO PRESTO'); }
   }
 }
@@ -382,7 +393,8 @@ function updateHud() {
 }
 function noteColor(n, out) { return out.setHSL((0.86 + n.t * 0.0025 + (n.d ? 0.08 : 0)) % 1, 0.95, 0.6); }
 function burst(n, ang) {
-  const s = L.ns * L.wpp;
+  const bz = noteZ(n.t - songTime());
+  const s = L.ns * L.wpp * LAT;
   tmpC.copy(BLOCK_B).lerp(WHITE, 0.25);
   const px = -Math.sin(ang), py = Math.cos(ang);   // perpendicular to the swipe
   let made = 0;
@@ -390,7 +402,7 @@ function burst(n, ang) {
     if (sh.life > 0) continue;
     const side = made === 0 ? 1 : -1;
     sh.life = 0.6; sh.c.copy(tmpC); sh.s = s;
-    sh.p.set(n.wx, n.wy, 0);
+    sh.p.set(n.wx * LAT, n.wy * LAT, bz);
     sh.v.set(px * side * 6 * s + Math.cos(ang) * 3 * s, py * side * 6 * s + Math.sin(ang) * 3 * s, 2);
     sh.r.set(0, 0, ang + (side > 0 ? 0 : Math.PI));
     sh.w.set((Math.random() - .5) * 6, (Math.random() - .5) * 6, side * 6);
@@ -399,16 +411,16 @@ function burst(n, ang) {
   for (let i = 0; i < 36; i++) {
     const p = parts[partHead]; partHead = (partHead + 1) % MAX_PARTS;
     const a = ang + (Math.random() < 0.5 ? 0 : Math.PI) + (Math.random() - 0.5) * 1.6, sp = (2 + Math.random() * 6) * s;
-    p.life = p.max = 0.35 + Math.random() * 0.4; p.x = n.wx; p.y = n.wy; p.z = 0.2;
+    p.life = p.max = 0.35 + Math.random() * 0.4; p.x = n.wx * LAT; p.y = n.wy * LAT; p.z = bz + 0.2;
     p.vx = Math.cos(a) * sp; p.vy = Math.sin(a) * sp; p.vz = Math.random() * 4;
     const c = Math.random() < 0.35 ? 1 : 0; p.r = c || tmpC.r; p.g = c || tmpC.g; p.b = c || tmpC.b;
   }
   const f = flashes.find(f => f.life <= 0) || flashes[0];
-  f.life = 0.18; f.m.position.set(n.wx, n.wy, 0.3); f.m.visible = true; f.s = s;
+  f.life = 0.18; f.m.position.set(n.wx * LAT, n.wy * LAT, bz + 0.3); f.m.visible = true; f.s = s;
   flash = Math.min(1, flash + 0.6);
 }
 function update(dt, T) {
-  while (nextIdx < notes.length && (notes[nextIdx].state || T - notes[nextIdx].t > GOOD)) {
+  while (nextIdx < notes.length && (notes[nextIdx].state || T - notes[nextIdx].t > LATE_GOOD)) {
     const n = notes[nextIdx];
     if (!n.state) { n.state = 2; n.missT = T; missed++; breakCombo('MANCATA'); }
     nextIdx++;
@@ -434,7 +446,16 @@ function finish() {
   show('results');
 }
 // note depth: eased so the block slows down near the hit plane and keeps its size where you cut it
-function noteZ(ttl) { if (ttl <= 0) return -ttl * 25; const u = ttl / approach; return SPAWN_Z * Math.pow(u, 1.45); }
+function noteZ(ttl) { if (ttl <= 0) return HIT_Z - ttl * 25; const u = ttl / approach; return HIT_Z + (SPAWN_Z - HIT_Z) * Math.pow(u, 1.45); }
+// lateral factor so that a note is at its chart screen position exactly when it is at HIT_Z (perspective compensation)
+const LAT = (CAM_D - HIT_Z) / CAM_D;
+// screen position of a note at depth z
+// on-screen size (px) of a note block at depth z, including the v4 size compensation
+function noteScreenSize(n, z) { return L.ns * LAT * CAM_D / (CAM_D - z); }
+function screenAt(n, z) {
+  const k = LAT * CAM_D / (CAM_D - z);
+  return [L.w / 2 + (n.sx - L.w / 2) * k, L.h / 2 + (n.sy - L.h / 2) * k];
+}
 
 // ---------- render loop ----------
 let last = performance.now(), time = 0;
@@ -475,21 +496,21 @@ function frame(now) {
       if (ttl > 0.35) fl = 0;
       else if (ttl > 0.025) { const q = 1 - ttl / 0.35; fl = 0.28 * q * q; }          // slow build-up
       else if (ttl > 0) fl = 0.26 + 0.74 * Math.pow(1 - ttl / 0.025, 2);           // sudden jump
-      else if (ttl > -GOOD) fl = 1 - 0.25 * (-ttl / GOOD);                            // stays lit through the good window
-      else fl = Math.max(0, 0.75 * (1 - (-ttl - GOOD) / 0.12));                        // missed: fades
+      else if (ttl > -LATE_GOOD) fl = 1 - 0.25 * (-ttl / LATE_GOOD);                            // stays lit through the good window
+      else fl = Math.max(0, 0.75 * (1 - (-ttl - LATE_GOOD) / 0.12));                        // missed: fades
       if (n.state === 2) fl *= Math.max(0, 1 - (T - n.missT) / 0.25);
       const breath = 1 + 0.16 * Math.exp(-Math.pow(ttl / 0.06, 2));                   // slight expand-contract around the hit
       const sc = s * (0.35 + 0.65 * fade) * breath * (n.state === 2 ? Math.max(0.01, 1 - (T - n.missT) / 0.25) : 1);
       tmpE.set(0.25 * Math.sin(time * 3 + i), 0.25 * Math.cos(time * 2.4 + i), 0); tmpQ.setFromEuler(tmpE);
-      tmpP.set(n.wx, n.wy, z); tmpS.setScalar(sc);
+      tmpP.set(n.wx * LAT, n.wy * LAT, z); tmpS.setScalar(sc * LAT);
       tmpM.compose(tmpP, tmpQ, tmpS); noteMesh.setMatrixAt(ni, tmpM);
       att.nShade.setX(ni, shade); att.nFlash.setX(ni, fl);
       // halo (billboard)
-      tmpS.setScalar(sc * (1 + 0.35 * fl)); tmpP.z = z + 0.4 * sc;
+      tmpS.setScalar(sc * LAT * (1 + 0.35 * fl)); tmpP.set(n.wx * LAT, n.wy * LAT, z + 0.4 * sc * LAT);
       tmpM.compose(tmpP, IDQ, tmpS); glowMesh.setMatrixAt(ni, tmpM);
       att.gShade.setX(ni, shade); att.gFlash.setX(ni, fl); att.gFade.setX(ni, fade);
       // floor shadow
-      tmpP.set(n.wx, L.floorY + 0.02, z); tmpS.set(sc * 1.1, sc * 0.6, 1);
+      tmpP.set(n.wx * LAT, L.floorY + 0.02, z); tmpS.set(sc * LAT * 1.1, sc * LAT * 0.6, 1);
       tmpM.compose(tmpP, FLOORQ, tmpS); shadowMesh.setMatrixAt(ni, tmpM);
       ni++;
     }
@@ -554,6 +575,7 @@ layout();
 requestAnimationFrame(frame);
 load();
 
+window.__v4 = { screenAt, noteZ, noteScreenSize, HIT_Z, LAT };
 window.__game = {
   get state() { return state; }, get T() { return songTime(); }, get notes() { return notes; }, get L() { return L; },
   get stats() { return { combo, maxCombo, score, perfect, good, missed, errors, acc: accuracy() }; }, start, songTime

@@ -1,4 +1,4 @@
-# Tunnel del Ritmo 🎵⚔️ (v3)
+# Tunnel del Ritmo 🎵⚔️ (v4)
 
 Gioco ritmico per telefono in stile Fruit Ninja + Beat Saber: i blocchi arrivano dal fondo di un corridoio psichedelico e li tagli **strisciando il dito** quando toccano il loro quadrato, a tempo con i colpi della canzone "Dubstep instrumental".
 
@@ -28,6 +28,11 @@ Gioco ritmico per telefono in stile Fruit Ninja + Beat Saber: i blocchi arrivano
 
 ## Canzoni e difficoltà (`songs.json`)
 L'elenco delle canzoni è in `songs.json`: ogni canzone ha id, titolo, file audio, durata, battiti e una lista di difficoltà (`facile`, `difficile`, in futuro `medio`), ognuna con il suo tempo di avvicinamento e le sue note. Per aggiungere una traccia basta una nuova voce in `songs.json` con il suo audio; se le canzoni sono più di una, nel menu compare l'elenco. Lo script `tools/gen_charts.py` aggiorna la voce della canzone analizzata.
+
+## v4: profondità di taglio, finestra asimmetrica, lama più larga
+- Il piano di taglio (profondità perfetta) e la fascia di riferimento sulle pareti sono spostati più in fondo al corridoio: da z = 0 a z = -12 (camera a z = 22). Il blocco è lì esattamente al tempo del colpo nella canzone, quindi la sincronia audio non cambia. La posizione sullo schermo e la dimensione del blocco al momento perfetto restano quelle di prima (compensazione prospettica).
+- Finestra di tempo asimmetrica: PERFETTO ±90 ms; BUONO da 130 ms prima a 250 ms dopo (prima ±150 ms). Il blocco si può tagliare mentre supera la fascia e viene verso di te, fino a +250 ms. Prima di -130 ms (fino a -250 ms) una strisciata sul blocco è "troppo presto".
+- Lama più larga: il raggio di taglio è metà della dimensione del blocco sullo schermo (minimo 34 px) + 34 px di lama (prima +8 px).
 
 ## Tecnica
 Three.js (in `vendor/`), un solo `game.js`, Web Audio API sincronizzato sul clock di `AudioContext`, scie delle lame su un canvas 2D. URL versionati e service worker per vedere subito gli aggiornamenti su iPhone. Da Safari: Condividi → Aggiungi alla schermata Home per giocarlo a tutto schermo.
