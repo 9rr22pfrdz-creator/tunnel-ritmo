@@ -1,4 +1,4 @@
-import * as THREE from './vendor/three.module.min.js?v=20261209231752';
+import * as THREE from './vendor/three.module.min.js?v=20261209235439';
 
 const V = window.APP_VERSION;
 const $ = id => document.getElementById(id);
@@ -9,8 +9,9 @@ const PERFECT = 0.09;        // perfect: +-90 ms
 const EARLY_GOOD = 0.13;     // good if up to 130 ms early (was 150)
 const LATE_GOOD = 0.25;      // good if up to 250 ms late (was 150)
 const EARLY_PEN = 0.12;      // swiping through a note 130-250 ms early = "troppo presto"
-const BLADE_W = 48;          // blade half-width in screen px around the swipe (v3 8, v4 34)
-const MIN_HALF = 40;         // minimum note half-size for the hitbox (v4 34)
+const NOTE_SCALE = 1.28;     // v6: blocks +28% bigger on screen
+const BLADE_W = 61;          // blade half-width in screen px around the swipe (v3 8, v4 34, v5 48; v6 scaled with the notes)
+const MIN_HALF = 51;         // minimum note half-size for the hitbox (v4 34, v5 40; v6 scaled with the notes)
 const EDGE_BONUS = 0.6;      // up to +60% hitbox for notes near the extreme left/right sides and corners
 // v4: the hit plane (perfect depth) is moved deeper into the corridor, so the perfect moment happens
 // while the block is still farther away. Audio timing is unchanged: the block is at HIT_Z exactly at n.t.
@@ -170,7 +171,7 @@ function layout() {
   const top = 64 + safeTop(), bottom = h - 18, left = w * 0.04, right = w * 0.96;
   const rw = right - left, rh = bottom - top;
   L.w = w; L.h = h; L.wpp = 2 * CAM_D * Math.tan(FOV * Math.PI / 360) / h;
-  L.ns = Math.max(60, Math.min(115, Math.min(rw, rh) * 0.2));
+  L.ns = Math.max(60, Math.min(115, Math.min(rw, rh) * 0.2)) * NOTE_SCALE;   // v6: notes +28%
   L.cx = (left + right) / 2; L.cy = (top + bottom) / 2;
   L.hx = rw / 2 - L.ns * 0.62; L.hy = rh / 2 - L.ns * 0.62;
   const W = s => (s - w / 2) * L.wpp, Hh = s => -(s - h / 2) * L.wpp;

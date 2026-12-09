@@ -2,12 +2,13 @@
 Screen model = same layout math as game.js. Orientation: landscape 844x390 or portrait 390x844."""
 import json, sys, numpy as np
 CAM_D, SPAWN_Z, HIT_Z = 22, -75, -6
+SIZE = 1.28   # v6: notes +28%
 LATE_GOOD = 0.25
 
 def layout(portrait=False):
     W, H = (390, 844) if portrait else (844, 390)
     top, bottom, left, right = 64, H - 18, W * 0.04, W * 0.96
-    ns = max(60, min(115, min(right - left, bottom - top) * 0.2))
+    ns = max(60, min(115, min(right - left, bottom - top) * 0.2)) * SIZE
     return dict(W=W, H=H, ns=ns, cx=(left + right) / 2, cy=(top + bottom) / 2,
                 hx=(right - left) / 2 - ns * 0.62, hy=(bottom - top) / 2 - ns * 0.62)
 

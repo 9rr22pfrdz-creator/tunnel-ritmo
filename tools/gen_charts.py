@@ -105,8 +105,72 @@ except FileNotFoundError: lib = {"version": 3, "songs": []}
 entry = {"id": "dubstep-instrumental", "title": data["title"], "audio": "song.mp3", "bpm": data["bpm"], "duration": data["duration"], "beats": data["beats"],
          "difficulties": [{"id": k, "label": k.capitalize(), "approach": data["approach"][k], "notes": data["charts"][k]} for k in ("facile", "difficile")]}
 lib["songs"] = [x for x in lib["songs"] if x["id"] != entry["id"]] + [entry]
-json.dump(lib, open('/tmp/songs_v5_raw.json', 'w'), separators=(',', ':'))
-print('written /tmp/songs_v5_raw.json')
+json.dump(lib, open('/tmp/songs_v6_raw.json', 'w'), separators=(',', ':'))
+print('written /tmp/songs_v6_raw.json')
 import subprocess, sys
-subprocess.run([sys.executable, 'occl_fix.py', '/tmp/songs_v5_raw.json', 'site/songs.json'], check=True)
+subprocess.run([sys.executable, 'occl_fix.py', '/tmp/songs_v6_raw.json', 'site/songs.json'], check=True)
 print('occlusion post-pass done -> site/songs.json')
+
+# ======================= v6: two vertical columns + vertical outside-in sweep =======================
+# Columns: exactly two (left / right, chart x = +-0.72). No notes in the horizontal centre; consecutive
+# single notes alternate columns, doubles are one note per column. Heights (rows) are NOT reduced: the
+# candidate heights include all v5 heights. Height follows a long sweep from top/bottom (outside) toward
+# mid-height (inside) over CYCLE groups, so upcoming notes stay visible. A greedy pass picks, for each
+# time group, the height with zero occlusion cost (landscape + portrait, with the v6 note size) closest
+# to the sweep target radius.
+import math
+COL_X = 0.72
+ROUT6, RIN6, CYCLE6 = 0.85, 0.05, 28
+WT6 = 1.0
+_LAT = (occlusion.CAM_D - occlusion.HIT_Z) / occlusion.CAM_D if 'occlusion' in dir() else None
+import occlusion as _O
+_LAT = (_O.CAM_D - _O.HIT_Z) / _O.CAM_D
+_LAY = [_O.layout(False), _O.layout(True)]
+
+def _wpair(a, b, A):
+    earlier, later = (a, b) if a['t'] < b['t'] else (b, a)
+    c = 0
+    for L in _LAY:
+        ux, uy = L['hx'] / 0.85, L['hy'] / 0.85; worst = 0
+        for T in np.arange(later['t'] - A, later['t'], 0.03):
+            if T < earlier['t'] - A or T > earlier['t'] + _O.LATE_GOOD: continue
+            za, zb = _O.note_z(earlier['t'] - T, A), _O.note_z(later['t'] - T, A)
+            if za <= zb: continue
+            ka, kb = _LAT * _O.CAM_D / (_O.CAM_D - za), _LAT * _O.CAM_D / (_O.CAM_D - zb)
+            ox = max(0, (L['ns'] * ka + L['ns'] * kb) / 2 - abs(earlier['x'] * ux * ka - later['x'] * ux * kb))
+            oy = max(0, (L['ns'] * ka + L['ns'] * kb) / 2 - abs(earlier['y'] * uy * ka - later['y'] * uy * kb))
+            worst = max(worst, ox * oy / (L['ns'] * kb) ** 2)
+        if worst > 0.2: c += worst
+    return c
+
+def columns_v6(notes, approach):
+    notes = sorted(notes, key=lambda n: n['t'])
+    YC = sorted(set([round(-0.85 + 0.05 * i, 2) for i in range(35)] + [n['y'] for n in notes]))
+    groups = []
+    for n in notes:
+        if groups and abs(groups[-1][0]['t'] - n['t']) < 1e-6: groups[-1].append(n)
+        else: groups.append([n])
+    side = 1
+    for gi, g in enumerate(groups):
+        if len(g) == 1: g[0]['x'] = side * COL_X
+        else:
+            for n in g: n['x'] = (1 if n['x'] > 0 else -1) * COL_X
+        side = -side
+        prev = [m for gg in groups[max(0, gi - 6):gi] for m in gg]
+        target = ROUT6 + (RIN6 - ROUT6) * ((gi % CYCLE6) / (CYCLE6 - 1))
+        old = g[0]['y']
+        best = None
+        for y in YC:
+            for n in g: n['y'] = y
+            c = sum(_wpair(p, n, approach) for p in prev for n in g)
+            key = (round(c, 4), round(abs(abs(y) - target) * WT6, 4), abs(y - old) * 0.001)
+            if best is None or key < best[0]: best = (key, y)
+        for n in g: n['y'] = best[1]
+    return notes
+
+if __name__ == '__main__':
+    lib = json.load(open('site/songs.json'))
+    for d in lib['songs'][0]['difficulties']:
+        d['notes'] = columns_v6(d['notes'], d['approach'])
+    json.dump(lib, open('site/songs.json', 'w'), separators=(',', ':'))
+    print('v6 columns applied -> site/songs.json')

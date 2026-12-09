@@ -1,4 +1,4 @@
-# Tunnel del Ritmo 🎵⚔️ (v5)
+# Tunnel del Ritmo 🎵⚔️ (v6)
 
 Gioco ritmico per telefono in stile Fruit Ninja + Beat Saber: i blocchi arrivano dal fondo di un corridoio psichedelico e li tagli **strisciando il dito** quando toccano il loro quadrato, a tempo con i colpi della canzone "Dubstep instrumental".
 
@@ -39,6 +39,12 @@ L'elenco delle canzoni è in `songs.json`: ogni canzone ha id, titolo, file audi
 - Hitbox più grande per tutte le note: lama 48 px (era 34) + metà blocco con minimo 40 px (era 34), cioè raggio minimo 88 px invece di 68 px. In più, per le note vicine ai lati estremi e agli angoli, fino a +60% (parte dal 55% della distanza dal centro e arriva al massimo all'80%). L'aspetto delle note non cambia.
 - Una strisciata prende al massimo una nota per segmento: quella più vicina nello spazio e nel tempo (le note tagliabili hanno la precedenza su quelle "troppo presto"). Le doppie si prendono con due dita.
 - Schemi rigenerati (`tools/gen_charts.py` + `tools/occl_fix.py`): progressioni dall'esterno verso l'interno che alternano lato, così le note che arrivano restano visibili. `tools/occlusion.py` misura quante note successive sono nascoste da una nota precedente ancora in arrivo: Facile 4,7% → 0% (orizzontale) e 5,6% → 0% (verticale); Difficile 6,9% → 0% e 7,1% → 1,4%. Tempi delle note, numero di note (215 / 422) e doppie invariati.
+
+## v6: note più grandi, due sole colonne verticali
+- Blocchi più grandi del 28% al momento perfetto (orizzontale 62 → 79 px, verticale 72 → 92 px). La zona di taglio cresce con loro: lama 48 → 61 px, metà nota minima 40 → 51 px (raggio minimo 88 → 112 px), bonus fino a +60% ai bordi/angoli invariato.
+- Colonne (posizioni sinistra-destra): da molte posizioni sparse a 2 sole colonne, una a sinistra e una a destra (x = ±0.72), quindi nessuna nota al centro esatto. Le note singole consecutive alternano colonna; le doppie hanno una nota per colonna. Con le note più grandi, in verticale 4 colonne si sovrapporrebbero.
+- Righe (altezze): non ridotte; le altezze candidate includono tutte quelle di v5. L'altezza segue una scala dall'esterno (in alto/in basso) verso metà altezza, così le note in arrivo restano visibili. Note nascoste (con la nuova dimensione): v5 Difficile verticale 9,2% → v6 0%; ovunque 0%.
+- Tempi, numero di note (215 / 422) e doppie (10 / 42) invariati.
 
 ## Tecnica
 Three.js (in `vendor/`), un solo `game.js`, Web Audio API sincronizzato sul clock di `AudioContext`, scie delle lame su un canvas 2D. URL versionati e service worker per vedere subito gli aggiornamenti su iPhone. Da Safari: Condividi → Aggiungi alla schermata Home per giocarlo a tutto schermo.
