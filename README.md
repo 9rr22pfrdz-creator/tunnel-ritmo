@@ -1,24 +1,28 @@
-# Tunnel del Ritmo 🎵⚔️
+# Tunnel del Ritmo 🎵⚔️ (v2)
 
-Demo di un gioco ritmico per telefono (stile Beat Saber / Guitar Hero) dentro un tunnel psichedelico.
-Le note-cilindro arrivano dal fondo del tunnel, a tempo con la canzone "Dubstep instrumental": muovi il guerriero sul piano d'ingresso e tagliale al momento giusto.
+Gioco ritmico per telefono in stile Fruit Ninja + Beat Saber: i blocchi arrivano dal fondo di un corridoio psichedelico e li tagli **strisciando il dito** quando toccano il loro quadrato, a tempo con i colpi della canzone "Dubstep instrumental".
 
 **Gioca:** https://9rr22pfrdz-creator.github.io/tunnel-ritmo/
 
 ## Comandi
-- **Telefono:** trascina sulla metà **sinistra** dello schermo (come un trackpad) per muoverti, tocca la metà **destra** per tagliare. Funziona anche con due dita insieme.
-- **PC:** WASD / frecce per muoverti, **Spazio** o clic sulla metà destra per tagliare, trascinamento col mouse a sinistra per muoverti. Esc/P = pausa.
+- **Telefono:** striscia il dito sopra il blocco quando arriva sul quadrato. Ogni dito è una lama, puoi usarne quanti vuoi insieme. Un tocco fermo non taglia: serve una strisciata veloce, anche cortissima.
+- **PC:** trascina col mouse. Esc/P = pausa.
 
 ## Regole
-- Colpo valido: nota entro ±120 ms (±60 ms = PERFETTO) e vicina al guerriero (cerchio azzurro).
-- Taglio a vuoto, troppo lontano o nota lasciata passare → combo azzerata, flash rosso e luci del tunnel abbassate.
-- Ogni 10 di combo il moltiplicatore sale (fino a x4).
-- Due livelli: **Facile** (205 note, soprattutto sui tempi forti) e **Difficile** (384 note, battute + controtempi nei drop).
-- Calibrazione audio nel menu (±200 ms) se le note sembrano in anticipo o in ritardo (es. cuffie Bluetooth).
+- PERFETTO entro ±90 ms, BUONO entro ±150 ms.
+- Strisciare a vuoto non costa niente. Si perde la combo solo se lasci passare un blocco o se lo tagli troppo presto (TROPPO PRESTO).
+- Il quadrato bianco che si stringe (come in osu!) e l'ombra sul pavimento mostrano quando e dove arriva il blocco.
+- Ogni 10 di combo il moltiplicatore sale fino a x4.
+- **Facile:** 215 note (10 doppie), solo i colpi più forti, almeno 0,39 s tra un colpo e l'altro.
+- **Difficile:** 422 note (42 doppie, 110 alternanze veloci sinistra/destra), almeno 0,18 s.
+- Nel menu: velocità delle note (Lenta/Normale/Veloce) e calibrazione audio (±200 ms).
 
-## Come sono fatte le mappe
-`tools/gen_charts.py` analizza la canzone con librosa: beat tracking (≈126 BPM, con una leggera deriva 125→126), ogni battuta viene agganciata al picco di onset più vicino (±25 ms), poi l'energia decide la densità delle note e il timbro/intensità la posizione (brillantezza → angolo, intensità → distanza dal centro), con un limite allo spostamento tra note vicine.
+## Come sono fatte le mappe (`tools/gen_charts.py`)
+1. Onset multi-banda con librosa: bassi (<160 Hz, cassa e drop), medi (rullante, clap), alti (hi-hat, stab). I picchi di ogni banda vengono uniti in "colpi udibili" e allineati all'attacco del transiente.
+2. Le note seguono i colpi veri, non la griglia: circa metà delle note di Difficile cade fuori dagli ottavi (controtempi e terzine del dubstep). La griglia dei battiti serve solo a spareggiare colpi di forza simile.
+3. Scelta per forza, con distanza minima. I colpi più grossi diventano doppie a specchio (due dita).
+4. La canzone è divisa in frasi di 2 battute. Ogni frase riceve uno schema in base all'energia (scale, archi, zig-zag, alternato, cerchio, raffica nei drop) e le frasi che si ripetono riusano lo stesso schema. Nei passaggi veloci le note si alternano tra sinistra e destra, e lo spostamento di una stessa mano è limitato.
+5. Verifica: il 98% (Facile) e il 94% (Difficile) delle note cade entro 15 ms da un transiente forte.
 
 ## Tecnica
-Three.js (incluso in `vendor/`), un solo file `game.js`, audio con Web Audio API sincronizzato sul clock di `AudioContext`. Service worker con URL versionati per vedere subito gli aggiornamenti su iPhone.
-Su iPhone si può anche fare "Condividi → Aggiungi alla schermata Home" per giocarlo a schermo intero.
+Three.js (in `vendor/`), un solo `game.js`, Web Audio API sincronizzato sul clock di `AudioContext`, scie delle lame su un canvas 2D. URL versionati e service worker per vedere subito gli aggiornamenti su iPhone. Da Safari: Condividi → Aggiungi alla schermata Home per giocarlo a tutto schermo.
