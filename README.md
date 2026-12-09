@@ -1,4 +1,4 @@
-# Tunnel del Ritmo 🎵⚔️ (v2)
+# Tunnel del Ritmo 🎵⚔️ (v3)
 
 Gioco ritmico per telefono in stile Fruit Ninja + Beat Saber: i blocchi arrivano dal fondo di un corridoio psichedelico e li tagli **strisciando il dito** quando toccano il loro quadrato, a tempo con i colpi della canzone "Dubstep instrumental".
 
@@ -11,7 +11,9 @@ Gioco ritmico per telefono in stile Fruit Ninja + Beat Saber: i blocchi arrivano
 ## Regole
 - PERFETTO entro ±90 ms, BUONO entro ±150 ms.
 - Strisciare a vuoto non costa niente. Si perde la combo solo se lasci passare un blocco o se lo tagli troppo presto (TROPPO PRESTO).
-- Il quadrato bianco che si stringe (come in osu!) e l'ombra sul pavimento mostrano quando e dove arriva il blocco.
+- **Segnale del momento giusto (v3):** niente più quadrati. Ogni blocco nasce blu scuro in fondo e diventa piano rosa acceso avvicinandosi, si illumina gradualmente negli ultimi 0,35 secondi e al momento perfetto fa un lampo bianco improvviso con un alone e un piccolo respiro (si gonfia e si sgonfia). Resta acceso nella finestra BUONO e si spegne se lo lasci passare.
+- **Riferimento fisso:** una sola fascia luminosa sottile dipinta sulle pareti, sul pavimento e sul soffitto del corridoio, alla profondità di taglio. Non attraversa l'area di gioco.
+- L'ombra sul pavimento aiuta a capire dove arriva il blocco.
 - Ogni 10 di combo il moltiplicatore sale fino a x4.
 - **Facile:** 215 note (10 doppie), solo i colpi più forti, almeno 0,39 s tra un colpo e l'altro.
 - **Difficile:** 422 note (42 doppie, 110 alternanze veloci sinistra/destra), almeno 0,18 s.
@@ -23,6 +25,9 @@ Gioco ritmico per telefono in stile Fruit Ninja + Beat Saber: i blocchi arrivano
 3. Scelta per forza, con distanza minima. I colpi più grossi diventano doppie a specchio (due dita).
 4. La canzone è divisa in frasi di 2 battute. Ogni frase riceve uno schema in base all'energia (scale, archi, zig-zag, alternato, cerchio, raffica nei drop) e le frasi che si ripetono riusano lo stesso schema. Nei passaggi veloci le note si alternano tra sinistra e destra, e lo spostamento di una stessa mano è limitato.
 5. Verifica: il 98% (Facile) e il 94% (Difficile) delle note cade entro 15 ms da un transiente forte.
+
+## Canzoni e difficoltà (`songs.json`)
+L'elenco delle canzoni è in `songs.json`: ogni canzone ha id, titolo, file audio, durata, battiti e una lista di difficoltà (`facile`, `difficile`, in futuro `medio`), ognuna con il suo tempo di avvicinamento e le sue note. Per aggiungere una traccia basta una nuova voce in `songs.json` con il suo audio; se le canzoni sono più di una, nel menu compare l'elenco. Lo script `tools/gen_charts.py` aggiorna la voce della canzone analizzata.
 
 ## Tecnica
 Three.js (in `vendor/`), un solo `game.js`, Web Audio API sincronizzato sul clock di `AudioContext`, scie delle lame su un canvas 2D. URL versionati e service worker per vedere subito gli aggiornamenti su iPhone. Da Safari: Condividi → Aggiungi alla schermata Home per giocarlo a tutto schermo.

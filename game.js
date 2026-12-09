@@ -1,4 +1,4 @@
-import * as THREE from './vendor/three.module.min.js?v=20261209215726';
+import * as THREE from './vendor/three.module.min.js?v=20261209222757';
 
 const V = window.APP_VERSION;
 const $ = id => document.getElementById(id);
@@ -11,6 +11,8 @@ const MAX_NOTES = 64, MAX_SHARDS = 48, MAX_PARTS = 700, MAX_FLASH = 8;
 
 // ---------- state ----------
 let charts = null, audioBuf = null, ctx = null, analyser = null, freq = null, gain = null, src = null;
+let songId = localStorage.getItem('tr_song') || null;
+let song = null;              // current entry of songs.json
 let difficulty = localStorage.getItem('tr_diff') || 'facile';
 let calibMs = +(localStorage.getItem('tr_off') || 0);
 let speedMul = +(localStorage.getItem('tr_spd') || 1);
@@ -60,25 +62,70 @@ const corridorMat = new THREE.ShaderMaterial({
 const CLEN = 120;
 const corridor = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), corridorMat); scene.add(corridor);
 corridorMat.side = THREE.BackSide;
-// hit-plane frame
-const frameMat = new THREE.LineBasicMaterial({ color: 0x66ffff, transparent: true, opacity: 0.35 });
-const hitFrame = new THREE.LineLoop(new THREE.BufferGeometry(), frameMat); scene.add(hitFrame);
+// fixed depth reference: one thin glowing band painted on the corridor surfaces (walls, floor, ceiling)
+// exactly at the hit-plane depth. It never crosses the play area.
+const depthMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  uniforms: { uPulse: { value: 0 } },
+  vertexShader: `varying vec3 vL; void main(){ vL=position; gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.); }`,
+  fragmentShader: `varying vec3 vL; uniform float uPulse;
+    void main(){ float zz=abs(vL.z)*2.; float core=1.-smoothstep(.0,.35,zz); float halo=1.-smoothstep(.2,1.,zz);
+      float ends=smoothstep(0.,.35,abs(vL.x)+abs(vL.y));
+      vec3 col=(vec3(.7,.95,1.)*core+vec3(.3,.7,1.)*halo*.35)*(.35+.65*ends);
+      gl_FragColor=vec4(col*(.45+.25*uPulse),1.); }`
+});
+const depthRef = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), depthMat, 4); depthRef.frustumCulled = false; scene.add(depthRef);
 
 // notes: rounded-looking blocks = solid box + additive glow shell
+// Block timing cue: tone A (deep blue) far away -> tone B (hot pink) near the hit, brightness ramp near the end,
+// then a sudden WHITE flash peaking exactly at the perfect time. Per-instance: iShade (lighting) and iFlash (white amount).
+const BLOCK_A = new THREE.Color(0x1f3dff), BLOCK_B = new THREE.Color(0xff2ec4), WHITE = new THREE.Color(1, 1, 1);
 const noteGeo = new THREE.BoxGeometry(1, 1, 0.7);
-const noteMesh = new THREE.InstancedMesh(noteGeo, new THREE.MeshPhongMaterial({ color: 0xffffff, emissive: 0x3a3a3a, shininess: 70 }), MAX_NOTES);
-const glowMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1.16, 1.16, 0.8), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }), MAX_NOTES);
-const coreMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.17, 20), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_NOTES);
-// targets on the hit plane: fixed square + shrinking approach square (osu!-style)
-const squareRing = (a, b) => new THREE.RingGeometry(a, b, 4, 1, Math.PI / 4);
-const targetMesh = new THREE.InstancedMesh(squareRing(0.66, 0.72), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), MAX_NOTES);
-const approachMesh = new THREE.InstancedMesh(squareRing(0.68, 0.76), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), MAX_NOTES);
+const noteMat = new THREE.ShaderMaterial({
+  uniforms: { uA: { value: BLOCK_A }, uB: { value: BLOCK_B }, uLight: { value: new THREE.Vector3(0.25, 0.8, 1).normalize() } },
+  vertexShader: `attribute float iShade, iFlash; varying float vShade, vFlash; varying vec3 vN;
+    #include <common>
+    void main(){ vShade=iShade; vFlash=iFlash; vN=normalize(mat3(instanceMatrix)*normal);
+      vec4 mv=modelViewMatrix*instanceMatrix*vec4(position,1.); gl_Position=projectionMatrix*mv; }`,
+  fragmentShader: `uniform vec3 uA, uB, uLight; varying float vShade, vFlash; varying vec3 vN;
+    void main(){ vec3 base=mix(uA,uB,vShade);
+      float l=.55+.45*max(dot(normalize(vN),uLight),0.);
+      vec3 col=base*l*(.7+.8*vShade)*(1.+1.6*vFlash);
+      col=mix(col, vec3(1.), vFlash*vFlash*(3.-2.*vFlash));
+      gl_FragColor=vec4(col,1.); }`
+});
+const noteMesh = new THREE.InstancedMesh(noteGeo, noteMat, MAX_NOTES);
+const glowGeo = new THREE.PlaneGeometry(4.2, 4.2);   // camera-facing halo
+const glowMat = new THREE.ShaderMaterial({
+  side: THREE.DoubleSide, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+  uniforms: { uA: { value: BLOCK_A }, uB: { value: BLOCK_B } },
+  vertexShader: `attribute float iShade, iFlash, iFade; varying float vShade, vFlash, vFade, vF;
+    void main(){ vShade=iShade; vFlash=iFlash; vFade=iFade;
+      vec4 c=instanceMatrix*vec4(0.,0.,0.,1.);
+      vec4 v=viewMatrix*c; float sc=length(instanceMatrix[0].xyz);
+      v.xy+=position.xy*sc; vF=clamp(length(position.xy)/2.1,0.,1.);
+      gl_Position=projectionMatrix*v; }`,
+  fragmentShader: `uniform vec3 uA, uB; varying float vShade, vFlash, vFade, vF;
+    void main(){ vec3 col=mix(uA,uB,vShade); col=mix(col,vec3(1.),vFlash*.85);
+      float a=pow(max(0.,1.-vF),1.8);
+      a*=(.05+.15*vShade+.55*vFlash)*(1.+.6*vFlash) + 1.1*pow(vFlash,3.)*pow(max(0.,1.-vF),1.2); a*=vFade;
+      gl_FragColor=vec4(col*a,1.); }`
+});
+const glowMesh = new THREE.InstancedMesh(glowGeo, glowMat, MAX_NOTES); glowMesh.renderOrder = 5;
+function instAttr(geo, name, n) {
+  const a = new THREE.InstancedBufferAttribute(new Float32Array(n), 1); a.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute(name, a); return a;
+}
+const att = {
+  nShade: instAttr(noteGeo, 'iShade', MAX_NOTES), nFlash: instAttr(noteGeo, 'iFlash', MAX_NOTES),
+  gShade: instAttr(glowGeo, 'iShade', MAX_NOTES), gFlash: instAttr(glowGeo, 'iFlash', MAX_NOTES), gFade: instAttr(glowGeo, 'iFade', MAX_NOTES),
+};
 // floor shadows
 const shadowMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.5, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.55, depthWrite: false }), MAX_NOTES);
 // shards (half blocks)
 const halfGeo = new THREE.BoxGeometry(1, 0.5, 0.7); halfGeo.translate(0, 0.25, 0);
 const shardMesh = new THREE.InstancedMesh(halfGeo, new THREE.MeshPhongMaterial({ color: 0xffffff, emissive: 0x444444 }), MAX_SHARDS);
-for (const m of [noteMesh, glowMesh, coreMesh, targetMesh, approachMesh, shadowMesh, shardMesh]) { m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0; scene.add(m); }
+for (const m of [noteMesh, glowMesh, shadowMesh, shardMesh]) { m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0; scene.add(m); }
 const shards = Array.from({ length: MAX_SHARDS }, () => ({ life: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), c: new THREE.Color(), s: 1 }));
 // flashes
 function dotTex() {
@@ -122,7 +169,15 @@ function layout() {
   const fw = L.wallX * 2, fh = L.ceilY - L.floorY;
   corridor.scale.set(fw, fh, CLEN); corridor.position.set(0, (L.floorY + L.ceilY) / 2, CAM_D + 8 - CLEN / 2);
   corridorMat.uniforms.uCell.value = fw / 10;
-  hitFrame.geometry.setFromPoints([new THREE.Vector3(W(left), Hh(top), 0), new THREE.Vector3(W(right), Hh(top), 0), new THREE.Vector3(W(right), Hh(bottom), 0), new THREE.Vector3(W(left), Hh(bottom), 0)]);
+  const band = 0.22, t = 0.02;
+  const strips = [
+    [-L.wallX + t, (L.floorY + L.ceilY) / 2, 0, t * 2, fh, band],          // left wall
+    [L.wallX - t, (L.floorY + L.ceilY) / 2, 0, t * 2, fh, band],           // right wall
+    [0, L.floorY + t, 0, fw, t * 2, band],                                 // floor
+    [0, L.ceilY - t, 0, fw, t * 2, band],                                  // ceiling
+  ];
+  strips.forEach((q, i) => { tmpM.compose(tmpP.set(q[0], q[1], q[2]), IDQ, tmpS.set(q[3], q[4], q[5])); depthRef.setMatrixAt(i, tmpM); });
+  depthRef.instanceMatrix.needsUpdate = true;
   pMat.size = L.ns * L.wpp * 0.28;
   for (const n of notes) placeNote(n);
 }
@@ -146,29 +201,52 @@ function songTime(perfMs = performance.now()) {
   return perfMs / 1000 + clockOff - songStartCtx - latency() - calibMs / 1000;
 }
 
-// ---------- loading ----------
+// ---------- loading (data-driven: songs.json lists songs, each with its difficulty charts) ----------
+let library = null;
+const audioCache = {};
 async function load() {
   try {
-    const [c, a] = await Promise.all([
-      fetch('charts.json?v=' + V).then(r => r.json()),
-      fetch('song.mp3?v=' + V).then(r => { if (!r.ok) throw new Error('song ' + r.status); return r.arrayBuffer(); })
-    ]);
-    charts = c;
-    $('nf').textContent = c.charts.facile.length + ' note';
-    $('nd').textContent = c.charts.difficile.length + ' note';
+    library = await fetch('songs.json?v=' + V).then(r => { if (!r.ok) throw new Error('songs ' + r.status); return r.json(); });
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-    audioBuf = await new Promise((res, rej) => ctx.decodeAudioData(a, res, rej));
-    window.__loaded = true; state = 'menu';
-    $('play').disabled = false; $('play').textContent = 'Gioca';
+    if (!library.songs.some(x => x.id === songId)) songId = library.songs[0].id;
+    buildSongList();
+    await selectSong(songId);
   } catch (e) { $('play').textContent = 'Errore di caricamento'; console.error(e); }
 }
+function buildSongList() {
+  const box = $('songList'); box.innerHTML = '';
+  if (library.songs.length < 2) return;           // one song: no list needed
+  for (const sg of library.songs) {
+    const b = document.createElement('button'); b.className = 'songbtn'; b.textContent = '♪ ' + sg.title; b.dataset.s = sg.id;
+    b.addEventListener('click', () => selectSong(sg.id)); box.appendChild(b);
+  }
+}
+async function selectSong(id) {
+  const sg = library.songs.find(x => x.id === id) || library.songs[0];
+  song = sg; songId = sg.id; localStorage.setItem('tr_song', songId);
+  document.querySelectorAll('.songbtn').forEach(b => b.classList.toggle('sel', b.dataset.s === songId));
+  charts = { duration: sg.duration, beats: sg.beats || [] };
+  const box = $('diffList'); box.innerHTML = '';
+  if (!sg.difficulties.some(d => d.id === difficulty)) difficulty = sg.difficulties[0].id;
+  for (const d of sg.difficulties) {
+    const b = document.createElement('button'); b.className = 'diff' + (d.id === difficulty ? ' sel' : ''); b.dataset.d = d.id;
+    b.innerHTML = d.label + '<small>' + d.notes.length + ' note</small>';
+    b.addEventListener('click', () => { difficulty = d.id; localStorage.setItem('tr_diff', difficulty);
+      document.querySelectorAll('.diff').forEach(x => x.classList.toggle('sel', x === b)); showBest(); });
+    box.appendChild(b);
+  }
+  window.__loaded = false; state = 'loading'; $('play').disabled = true; $('play').textContent = 'Caricamento…';
+  if (!audioCache[sg.audio]) audioCache[sg.audio] = fetch(sg.audio + '?v=' + V).then(r => { if (!r.ok) throw new Error('audio ' + r.status); return r.arrayBuffer(); })
+    .then(ab => new Promise((res, rej) => ctx.decodeAudioData(ab, res, rej)));
+  try {
+    audioBuf = await audioCache[sg.audio];
+    window.__loaded = true; state = 'menu'; $('play').disabled = false; $('play').textContent = 'Gioca'; showBest();
+  } catch (e) { $('play').textContent = 'Errore di caricamento'; console.error(e); }
+}
+function diffData() { return song.difficulties.find(d => d.id === difficulty) || song.difficulties[0]; }
+function diffLabel() { const d = diffData(); return d.label || d.id; }
 
 // ---------- menu ----------
-document.querySelectorAll('.diff').forEach(b => {
-  b.classList.toggle('sel', b.dataset.d === difficulty);
-  b.addEventListener('click', () => { difficulty = b.dataset.d; localStorage.setItem('tr_diff', difficulty);
-    document.querySelectorAll('.diff').forEach(x => x.classList.toggle('sel', x === b)); showBest(); });
-});
 document.querySelectorAll('.spd').forEach(b => {
   b.classList.toggle('sel', +b.dataset.s === speedMul);
   b.addEventListener('click', () => { speedMul = +b.dataset.s; localStorage.setItem('tr_spd', speedMul);
@@ -176,7 +254,8 @@ document.querySelectorAll('.spd').forEach(b => {
 });
 $('offset').value = calibMs; $('offv').textContent = calibMs + ' ms';
 $('offset').addEventListener('input', e => { calibMs = +e.target.value; $('offv').textContent = (calibMs > 0 ? '+' : '') + calibMs + ' ms'; localStorage.setItem('tr_off', calibMs); });
-function showBest() { const b = localStorage.getItem('tr_best_v2_' + difficulty); $('best').textContent = b ? 'Record ' + (difficulty === 'facile' ? 'Facile' : 'Difficile') + ': ' + (+b).toLocaleString('it-IT') : ''; }
+function showBest() { const b = localStorage.getItem(bestKey()); $('best').textContent = b ? 'Record ' + diffLabel() + ': ' + (+b).toLocaleString('it-IT') : ''; }
+function bestKey() { return 'tr_best_v2_' + (songId === 'dubstep-instrumental' ? '' : songId + '_') + difficulty; }
 showBest();
 $('play').addEventListener('click', start);
 $('retry').addEventListener('click', start);
@@ -201,8 +280,9 @@ async function start() {
     gain = ctx.createGain(); analyser.connect(gain); gain.connect(ctx.destination);
   }
   const t0 = Math.max(0, +(params.get('t0') || 0));
-  approach = charts.approach[difficulty] * speedMul;
-  notes = charts.charts[difficulty].map((n, i) => ({ ...n, i, state: 0, pen: false })).filter(n => n.t > t0 + 0.8);
+  const dd = diffData();
+  approach = (dd.approach || 1.1) * speedMul;
+  notes = dd.notes.map((n, i) => ({ ...n, i, state: 0, pen: false })).filter(n => n.t > t0 + 0.8);
   notes.forEach(placeNote);
   beats = charts.beats; beatIdx = 0; nextIdx = 0;
   combo = maxCombo = score = perfect = good = missed = errors = 0; endTimer = 0;
@@ -303,7 +383,7 @@ function updateHud() {
 function noteColor(n, out) { return out.setHSL((0.86 + n.t * 0.0025 + (n.d ? 0.08 : 0)) % 1, 0.95, 0.6); }
 function burst(n, ang) {
   const s = L.ns * L.wpp;
-  noteColor(n, tmpC);
+  tmpC.copy(BLOCK_B).lerp(WHITE, 0.25);
   const px = -Math.sin(ang), py = Math.cos(ang);   // perpendicular to the swipe
   let made = 0;
   for (const sh of shards) {
@@ -348,7 +428,7 @@ function finish() {
   $('rMiss').textContent = missed;
   $('rErr').textContent = errors;
   $('rAcc').textContent = acc.toFixed(1) + '%';
-  const key = 'tr_best_v2_' + difficulty, prev = +(localStorage.getItem(key) || 0);
+  const key = bestKey(), prev = +(localStorage.getItem(key) || 0);
   if (score > prev) { localStorage.setItem(key, score); $('rBest').textContent = '★ Nuovo record!'; }
   else $('rBest').textContent = 'Record: ' + prev.toLocaleString('it-IT');
   show('results');
@@ -375,10 +455,10 @@ function frame(now) {
   u.uTime.value = time; u.uSong.value = playing ? T : time * 0.5; u.uPulse.value = pulse; u.uDim.value = dim; u.uMiss.value = missTint; u.uFlash.value = flash;
   if (!playing) { u.uLastBeat.value = 0; u.uP.value = 0.476; u.uSpeed.value = 50; }
   dirLight.intensity = 1.6 * (1 - 0.7 * dim);
-  frameMat.opacity = 0.2 + 0.4 * pulse;
+  depthMat.uniforms.uPulse.value = pulse;
 
   const s = L.ns * L.wpp;
-  let ni = 0, ti = 0;
+  let ni = 0;
   if (playing) {
     for (let i = Math.max(0, nextIdx - 6); i < notes.length && ni < MAX_NOTES; i++) {
       const n = notes[i];
@@ -388,34 +468,35 @@ function frame(now) {
       if (n.state === 2 && T - n.missT > 0.25) continue;
       const z = noteZ(ttl);
       const fade = Math.min(1, (approach - ttl) / (approach * 0.25));
-      const sc = s * (0.35 + 0.65 * fade) * (n.state === 2 ? Math.max(0.01, 1 - (T - n.missT) / 0.25) : 1);
+      // cue: tone 0 (blue) -> 1 (pink) over the approach, reaching the pink well before the hit
+      const shade = Math.pow(Math.min(1, Math.max(0, 1 - ttl / (approach * 0.85))), 1.2);
+      // progressive brightening in the last ~0.35 s, then SUDDEN white flash peaking at ttl = 0 (perfect time)
+      let fl;
+      if (ttl > 0.35) fl = 0;
+      else if (ttl > 0.025) { const q = 1 - ttl / 0.35; fl = 0.28 * q * q; }          // slow build-up
+      else if (ttl > 0) fl = 0.26 + 0.74 * Math.pow(1 - ttl / 0.025, 2);           // sudden jump
+      else if (ttl > -GOOD) fl = 1 - 0.25 * (-ttl / GOOD);                            // stays lit through the good window
+      else fl = Math.max(0, 0.75 * (1 - (-ttl - GOOD) / 0.12));                        // missed: fades
+      if (n.state === 2) fl *= Math.max(0, 1 - (T - n.missT) / 0.25);
+      const breath = 1 + 0.16 * Math.exp(-Math.pow(ttl / 0.06, 2));                   // slight expand-contract around the hit
+      const sc = s * (0.35 + 0.65 * fade) * breath * (n.state === 2 ? Math.max(0.01, 1 - (T - n.missT) / 0.25) : 1);
       tmpE.set(0.25 * Math.sin(time * 3 + i), 0.25 * Math.cos(time * 2.4 + i), 0); tmpQ.setFromEuler(tmpE);
       tmpP.set(n.wx, n.wy, z); tmpS.setScalar(sc);
-      tmpM.compose(tmpP, tmpQ, tmpS); noteMesh.setMatrixAt(ni, tmpM); glowMesh.setMatrixAt(ni, tmpM);
-      noteColor(n, tmpC); if (n.state === 2) tmpC.multiplyScalar(0.35);
-      noteMesh.setColorAt(ni, tmpC); glowMesh.setColorAt(ni, tmpC2.copy(tmpC).multiplyScalar(0.8 * fade));
-      tmpP.set(n.wx, n.wy, z + 0.36 * sc); tmpS.setScalar(sc);
-      tmpM.compose(tmpP, IDQ, tmpS); coreMesh.setMatrixAt(ni, tmpM); coreMesh.setColorAt(ni, tmpC2.setRGB(1, 1, 1).multiplyScalar(fade));
+      tmpM.compose(tmpP, tmpQ, tmpS); noteMesh.setMatrixAt(ni, tmpM);
+      att.nShade.setX(ni, shade); att.nFlash.setX(ni, fl);
+      // halo (billboard)
+      tmpS.setScalar(sc * (1 + 0.35 * fl)); tmpP.z = z + 0.4 * sc;
+      tmpM.compose(tmpP, IDQ, tmpS); glowMesh.setMatrixAt(ni, tmpM);
+      att.gShade.setX(ni, shade); att.gFlash.setX(ni, fl); att.gFade.setX(ni, fade);
       // floor shadow
       tmpP.set(n.wx, L.floorY + 0.02, z); tmpS.set(sc * 1.1, sc * 0.6, 1);
       tmpM.compose(tmpP, FLOORQ, tmpS); shadowMesh.setMatrixAt(ni, tmpM);
       ni++;
-      // target + approach square on the hit plane
-      if (n.state === 0 && ttl > -GOOD) {
-        const k = Math.max(0, ttl) / approach;
-        const br = Math.min(1, 1.2 - k);
-        tmpP.set(n.wx, n.wy, 0.01); tmpS.setScalar(s);
-        tmpM.compose(tmpP, IDQ, tmpS); targetMesh.setMatrixAt(ti, tmpM);
-        targetMesh.setColorAt(ti, tmpC2.copy(tmpC).multiplyScalar(0.25 + 0.35 * br));
-        tmpS.setScalar(s * (1 + 1.6 * k));
-        tmpM.compose(tmpP, IDQ, tmpS); approachMesh.setMatrixAt(ti, tmpM);
-        approachMesh.setColorAt(ti, tmpC2.setRGB(1, 1, 1).multiplyScalar(ttl < PERFECT && ttl > -PERFECT ? 1 : 0.75 * br));
-        ti++;
-      }
     }
   }
-  noteMesh.count = glowMesh.count = coreMesh.count = shadowMesh.count = ni; targetMesh.count = approachMesh.count = ti;
-  for (const m of [noteMesh, glowMesh, coreMesh, shadowMesh, targetMesh, approachMesh]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  noteMesh.count = glowMesh.count = shadowMesh.count = ni;
+  for (const k in att) att[k].needsUpdate = true;
+  for (const m of [noteMesh, glowMesh, shadowMesh]) { m.instanceMatrix.needsUpdate = true; }
 
   let si = 0;
   for (const sh of shards) {

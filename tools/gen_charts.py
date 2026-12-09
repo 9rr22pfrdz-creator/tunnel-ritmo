@@ -203,5 +203,12 @@ data = dict(title='Dubstep instrumental', bpm=round(tempo, 2), duration=round(du
             approach={'facile': 1.25, 'difficile': 0.95},
             charts={'facile': [{k: v for k, v in nn.items() if k != 'p'} for nn in facile],
                     'difficile': [{k: v for k, v in nn.items() if k != 'p'} for nn in difficile]})
-json.dump(data, open('site/charts.json', 'w'), separators=(',', ':'))
-print('written site/charts.json')
+# Merge into songs.json (data-driven song list: one entry per song, one entry per difficulty,
+# so new tracks and a "Medio" level are just extra entries). Keeps other songs already listed.
+try: lib = json.load(open('site/songs.json'))
+except FileNotFoundError: lib = {"version": 3, "songs": []}
+entry = {"id": "dubstep-instrumental", "title": data["title"], "audio": "song.mp3", "bpm": data["bpm"], "duration": data["duration"], "beats": data["beats"],
+         "difficulties": [{"id": k, "label": k.capitalize(), "approach": data["approach"][k], "notes": data["charts"][k]} for k in ("facile", "difficile")]}
+lib["songs"] = [x for x in lib["songs"] if x["id"] != entry["id"]] + [entry]
+json.dump(lib, open('site/songs.json', 'w'), separators=(',', ':'))
+print('written site/songs.json')

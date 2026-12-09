@@ -57,3 +57,7 @@ td{padding:4px 10px;text-align:left}td+td{text-align:right;font-weight:800}
 .speeds span{opacity:.7;margin-right:4px}
 .spd{padding:6px 12px;border-radius:10px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.25);font-size:13px}
 .spd.sel{border-color:#f0f;background:rgba(255,0,255,.2)}
+.songs{display:flex;flex-direction:column;gap:6px}
+.songs:empty{display:none}
+.songbtn{padding:6px 16px;border-radius:10px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.25);font-size:14px}
+.songbtn.sel{border-color:#ff0;background:rgba(255,255,0,.12)}
