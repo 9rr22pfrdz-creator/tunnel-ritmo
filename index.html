@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#05010f">
+<title>Tunnel del Ritmo</title>
+<link rel="manifest" href="manifest.json?v=20261209213237">
+<link rel="stylesheet" href="style.css?v=20261209213237">
+</head>
+<body>
+<div id="game">
+  <canvas id="c"></canvas>
+  <div id="vignette"></div>
+  <div id="hud" class="hidden">
+    <div id="progress"><div id="progressFill"></div></div>
+    <div id="score">0</div>
+    <div id="acc">100%</div>
+    <button id="pauseBtn" aria-label="Pausa">❚❚</button>
+    <div id="comboBox"><div id="combo">0</div><div id="comboLabel">COMBO</div><div id="mult"></div></div>
+    <div id="judge"></div>
+    <div id="hintL" class="hint">◀ trascina qui per muoverti</div>
+    <div id="hintR" class="hint">tocca qui per tagliare ▶</div>
+    <div id="pad"><div id="padDot"></div></div>
+  </div>
+</div>
+
+<div id="menu" class="screen">
+  <h1>TUNNEL<br><span>DEL RITMO</span></h1>
+  <p class="song">♪ Dubstep instrumental</p>
+  <div class="diffs">
+    <button class="diff sel" data-d="facile">Facile<small id="nf"></small></button>
+    <button class="diff" data-d="difficile">Difficile<small id="nd"></small></button>
+  </div>
+  <button id="play" disabled>Caricamento…</button>
+  <div class="calib">
+    <label for="offset">Calibrazione audio: <b id="offv">0 ms</b></label>
+    <input id="offset" type="range" min="-200" max="200" step="5" value="0">
+    <small>Sposta a destra se le note arrivano <i>prima</i> della musica, a sinistra se arrivano dopo.</small>
+  </div>
+  <p class="help">Sinistra: trascina per muovere il guerriero · Destra: tocca per tagliare<br>PC: WASD/frecce + Spazio o clic</p>
+  <p class="best" id="best"></p>
+</div>
+
+<div id="pause" class="screen hidden">
+  <h2>Pausa</h2>
+  <button id="resume">Riprendi</button>
+  <button id="quit" class="ghost">Menu</button>
+</div>
+
+<div id="results" class="screen hidden">
+  <h2>Risultati</h2>
+  <div id="grade">S</div>
+  <table>
+    <tr><td>Punteggio</td><td id="rScore"></td></tr>
+    <tr><td>Combo massima</td><td id="rCombo"></td></tr>
+    <tr><td>Perfette / Buone</td><td id="rHits"></td></tr>
+    <tr><td>Mancate</td><td id="rMiss"></td></tr>
+    <tr><td>Tagli a vuoto</td><td id="rErr"></td></tr>
+    <tr><td>Precisione</td><td id="rAcc"></td></tr>
+  </table>
+  <p id="rBest"></p>
+  <button id="retry">Riprova</button>
+  <button id="toMenu" class="ghost">Menu</button>
+</div>
+
+<script>window.APP_VERSION = '20261209213237';</script>
+<script type="module" src="game.js?v=20261209213237"></script>
+<script>
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=20261209213237').catch(()=>{});
+</script>
+</body>
+</html>
