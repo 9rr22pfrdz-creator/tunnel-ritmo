@@ -1,4 +1,4 @@
-import * as THREE from './vendor/three.module.min.js?v=20261209215542';
+import * as THREE from './vendor/three.module.min.js?v=20261209215726';
 
 const V = window.APP_VERSION;
 const $ = id => document.getElementById(id);
@@ -385,10 +385,10 @@ function frame(now) {
       const ttl = n.t - T;
       if (ttl > approach) break;
       if (n.state === 1) continue;
-      if (n.state === 2 && T - n.missT > 0.35) continue;
+      if (n.state === 2 && T - n.missT > 0.25) continue;
       const z = noteZ(ttl);
       const fade = Math.min(1, (approach - ttl) / (approach * 0.25));
-      const sc = s * (0.35 + 0.65 * fade);
+      const sc = s * (0.35 + 0.65 * fade) * (n.state === 2 ? Math.max(0.01, 1 - (T - n.missT) / 0.25) : 1);
       tmpE.set(0.25 * Math.sin(time * 3 + i), 0.25 * Math.cos(time * 2.4 + i), 0); tmpQ.setFromEuler(tmpE);
       tmpP.set(n.wx, n.wy, z); tmpS.setScalar(sc);
       tmpM.compose(tmpP, tmpQ, tmpS); noteMesh.setMatrixAt(ni, tmpM); glowMesh.setMatrixAt(ni, tmpM);
