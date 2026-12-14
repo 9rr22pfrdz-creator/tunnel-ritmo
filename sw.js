@@ -18,7 +18,8 @@ self.addEventListener('fetch', e => {
       if (hit) return hit;
     }
     try {
-      const res = await fetch(req, versioned ? {} : { cache: 'no-cache' });
+      // always revalidate with the server (ETag), so a versioned URL can never keep an outdated file
+      const res = await fetch(req, { cache: 'no-cache' });
       if (res.ok && res.status === 200) cache.put(req, res.clone());
       return res;
     } catch (err) {

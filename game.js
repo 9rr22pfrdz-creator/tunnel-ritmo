@@ -1,6 +1,11 @@
-import * as THREE from './vendor/three.module.min.js?v=202612140231';
+import * as THREE from './vendor/three.module.min.js?v=20261214024223';
 
 const V = window.APP_VERSION;
+// storage can be unavailable (private mode, blocked site data): never let that stop the game from loading
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+};
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 
@@ -24,11 +29,11 @@ const MAX_NOTES = 96, MAX_SHARDS = 48, MAX_PARTS = 700, MAX_FLASH = 8;
 
 // ---------- state ----------
 let charts = null, audioBuf = null, ctx = null, analyser = null, freq = null, gain = null, src = null;
-let songId = localStorage.getItem('tr_song') || null;
+let songId = store.get('tr_song') || null;
 let song = null;              // current entry of songs.json
-let difficulty = localStorage.getItem('tr_diff') || 'facile';
-let calibMs = +(localStorage.getItem('tr_off') || 0);
-let speedMul = +(localStorage.getItem('tr_spd') || 1);
+let difficulty = store.get('tr_diff') || 'facile';
+let calibMs = +(store.get('tr_off') || 0);
+let speedMul = +(store.get('tr_spd') || 1);
 let state = 'loading';
 let songStartCtx = 0, clockOff = null, notes = [], nextIdx = 0, beats = [], beatIdx = 0, approach = 1.2;
 let combo = 0, maxCombo = 0, score = 0, perfect = 0, good = 0, missed = 0, errors = 0;
@@ -259,16 +264,34 @@ function songTime(perfMs = performance.now()) {
 }
 
 // ---------- loading (data-driven: songs.json lists songs, each with its difficulty charts) ----------
-let library = null;
+let library = null, selectToken = 0;
 const audioCache = {};
+// fetch with a timeout, so a stuck request ends in a visible error instead of endless "Caricamento…"
+async function fetchT(url, ms = 25000) {
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = setTimeout(() => ac && ac.abort(), ms);
+  try { return await fetch(url, Object.assign({ cache: 'no-cache' }, ac ? { signal: ac.signal } : {})); }
+  finally { clearTimeout(timer); }
+}
+function withTimeout(p, ms, what) {
+  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' timeout')), ms))]);
+}
+function loadError(msg) {
+  state = 'error'; $('play').disabled = false; $('play').textContent = 'Riprova';
+  $('play').dataset.retry = '1';
+  let e = $('loadErr');
+  if (!e) { e = document.createElement('p'); e.id = 'loadErr'; e.className = 'help'; e.style.color = '#ff7aa8'; $('play').insertAdjacentElement('afterend', e); }
+  e.textContent = msg;
+}
 async function load() {
   try {
-    library = await fetch('songs.json?v=' + V).then(r => { if (!r.ok) throw new Error('songs ' + r.status); return r.json(); });
+    library = await fetchT('songs.json?v=' + V).then(r => { if (!r.ok) throw new Error('songs ' + r.status); return r.json(); });
+    if (!library || !Array.isArray(library.songs) || !library.songs.length) throw new Error('songs.json non valido');
     ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     if (!library.songs.some(x => x.id === songId)) songId = library.songs[0].id;
     buildSongList();
     await selectSong(songId);
-  } catch (e) { $('play').textContent = 'Errore di caricamento'; console.error(e); }
+  } catch (e) { console.error(e); loadError('Errore di caricamento: ' + (e && e.message ? e.message : e) + '. Tocca Riprova.'); }
 }
 function buildSongList() {
   const box = $('songList'); box.innerHTML = '';
@@ -280,7 +303,7 @@ function buildSongList() {
 }
 async function selectSong(id) {
   const sg = library.songs.find(x => x.id === id) || library.songs[0];
-  song = sg; songId = sg.id; localStorage.setItem('tr_song', songId);
+  song = sg; songId = sg.id; store.set('tr_song', songId);
   document.querySelectorAll('.songbtn').forEach(b => b.classList.toggle('sel', b.dataset.s === songId));
   charts = { duration: sg.duration, beats: sg.beats || [] };
   const box = $('diffList'); box.innerHTML = '';
@@ -288,17 +311,27 @@ async function selectSong(id) {
   for (const d of sg.difficulties) {
     const b = document.createElement('button'); b.className = 'diff' + (d.id === difficulty ? ' sel' : ''); b.dataset.d = d.id;
     b.innerHTML = d.label + '<small>' + d.notes.length + ' note</small>';
-    b.addEventListener('click', () => { difficulty = d.id; localStorage.setItem('tr_diff', difficulty);
+    b.addEventListener('click', () => { difficulty = d.id; store.set('tr_diff', difficulty);
       document.querySelectorAll('.diff').forEach(x => x.classList.toggle('sel', x === b)); showBest(); });
     box.appendChild(b);
   }
   window.__loaded = false; state = 'loading'; $('play').disabled = true; $('play').textContent = 'Caricamento…';
-  if (!audioCache[sg.audio]) audioCache[sg.audio] = fetch(sg.audio + '?v=' + V).then(r => { if (!r.ok) throw new Error('audio ' + r.status); return r.arrayBuffer(); })
-    .then(ab => new Promise((res, rej) => ctx.decodeAudioData(ab, res, rej)));
+  const token = ++selectToken;
+  if (!audioCache[sg.audio]) audioCache[sg.audio] = withTimeout(fetchT(sg.audio + '?v=' + V, 60000).then(r => { if (!r.ok) throw new Error('audio ' + r.status); return r.arrayBuffer(); })
+    .then(ab => withTimeout(new Promise((res, rej) => ctx.decodeAudioData(ab, res, rej)), 30000, 'decode')), 90000, 'audio')
+    .catch(e => { delete audioCache[sg.audio]; throw e; });
+  const want = audioCache[sg.audio];
   try {
-    audioBuf = await audioCache[sg.audio];
-    window.__loaded = true; state = 'menu'; $('play').disabled = false; $('play').textContent = 'Gioca'; showBest();
-  } catch (e) { $('play').textContent = 'Errore di caricamento'; console.error(e); }
+    const buf = await want;
+    if (token !== selectToken) return;           // another song was selected meanwhile
+    audioBuf = buf;
+    window.__loaded = true; state = 'menu'; $('play').disabled = false; $('play').textContent = 'Gioca'; delete $('play').dataset.retry;
+    const le = $('loadErr'); if (le) le.remove();
+    showBest();
+  } catch (e) {
+    if (token !== selectToken) return;
+    console.error(e); loadError('Non riesco a caricare la musica (' + (e && e.message ? e.message : e) + '). Tocca Riprova o scegli un\'altra canzone.');
+  }
 }
 function diffData() { return song.difficulties.find(d => d.id === difficulty) || song.difficulties[0]; }
 function diffLabel() { const d = diffData(); return d.label || d.id; }
@@ -306,22 +339,32 @@ function diffLabel() { const d = diffData(); return d.label || d.id; }
 // ---------- menu ----------
 document.querySelectorAll('.spd').forEach(b => {
   b.classList.toggle('sel', +b.dataset.s === speedMul);
-  b.addEventListener('click', () => { speedMul = +b.dataset.s; localStorage.setItem('tr_spd', speedMul);
+  b.addEventListener('click', () => { speedMul = +b.dataset.s; store.set('tr_spd', speedMul);
     document.querySelectorAll('.spd').forEach(x => x.classList.toggle('sel', x === b)); });
 });
 $('offset').value = calibMs; $('offv').textContent = calibMs + ' ms';
-$('offset').addEventListener('input', e => { calibMs = +e.target.value; $('offv').textContent = (calibMs > 0 ? '+' : '') + calibMs + ' ms'; localStorage.setItem('tr_off', calibMs); });
-function showBest() { const b = localStorage.getItem(bestKey()); $('best').textContent = b ? 'Record ' + diffLabel() + ': ' + (+b).toLocaleString('it-IT') : ''; }
+$('offset').addEventListener('input', e => { calibMs = +e.target.value; $('offv').textContent = (calibMs > 0 ? '+' : '') + calibMs + ' ms'; store.set('tr_off', calibMs); });
+function showBest() {
+  try {
+    const b = store.get(bestKey());
+    // before songs.json is loaded there is no song yet: show the record without the difficulty name
+    const lab = song ? ' ' + diffLabel() : '';
+    $('best').textContent = b ? 'Record' + lab + ': ' + (+b).toLocaleString('it-IT') : '';
+  } catch (e) { console.error(e); }
+}
 function bestKey() { return 'tr_best_v3_' + songId + '_' + difficulty; }
 // v7: the old "Difficile" is now "Medio" (same chart) -> carry the records over once
-if (!localStorage.getItem('tr_v7_migr')) {
+try { if (!store.get('tr_v7_migr')) {
   const m = { facile: 'facile', difficile: 'medio' };
-  for (const k in m) { const v = localStorage.getItem('tr_best_v2_' + k); if (v) localStorage.setItem('tr_best_v3_dubstep-instrumental_' + m[k], v); }
-  if (localStorage.getItem('tr_diff') === 'difficile') { localStorage.setItem('tr_diff', 'medio'); difficulty = 'medio'; }
-  localStorage.setItem('tr_v7_migr', '1');
-}
+  for (const k in m) { const v = store.get('tr_best_v2_' + k); if (v) store.set('tr_best_v3_dubstep-instrumental_' + m[k], v); }
+  if (store.get('tr_diff') === 'difficile') { store.set('tr_diff', 'medio'); difficulty = 'medio'; }
+  store.set('tr_v7_migr', '1');
+} } catch (e) { console.error(e); }
 showBest();
-$('play').addEventListener('click', start);
+$('play').addEventListener('click', () => {
+  if ($('play').dataset.retry) { $('play').disabled = true; $('play').textContent = 'Caricamento…'; delete $('play').dataset.retry; if (library) selectSong(songId); else load(); return; }
+  start();
+});
 $('retry').addEventListener('click', start);
 $('toMenu').addEventListener('click', toMenu);
 $('quit').addEventListener('click', toMenu);
@@ -576,8 +619,8 @@ function finish() {
   $('rMiss').textContent = missed;
   $('rErr').textContent = errors;
   $('rAcc').textContent = acc.toFixed(1) + '%';
-  const key = bestKey(), prev = +(localStorage.getItem(key) || 0);
-  if (score > prev) { localStorage.setItem(key, score); $('rBest').textContent = '★ Nuovo record!'; }
+  const key = bestKey(), prev = +(store.get(key) || 0);
+  if (score > prev) { store.set(key, score); $('rBest').textContent = '★ Nuovo record!'; }
   else $('rBest').textContent = 'Record: ' + prev.toLocaleString('it-IT');
   show('results');
 }
@@ -754,3 +797,5 @@ window.__game = {
   get state() { return state; }, get T() { return songTime(); }, get notes() { return notes; }, get L() { return L; },
   get stats() { return { combo, maxCombo, score, perfect, good, missed, errors, acc: accuracy() }; }, start, songTime, get blades() { return blades; }, chainDir
 };
+window.addEventListener('error', ev => { if (!window.__loaded && $('play').textContent.startsWith('Caricamento')) { try { $('play').disabled = true; $('play').textContent = 'Errore: ' + (ev.message || 'avvio'); } catch (e) {} } });
+load();

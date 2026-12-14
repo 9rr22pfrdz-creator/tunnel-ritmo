@@ -8,8 +8,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#05010f">
 <title>Tunnel del Ritmo</title>
-<link rel="manifest" href="manifest.json?v=202612140231">
-<link rel="stylesheet" href="style.css?v=202612140231">
+<link rel="manifest" href="manifest.json?v=20261214024223">
+<link rel="stylesheet" href="style.css?v=20261214024223">
 </head>
 <body>
 <div id="game">
@@ -66,10 +66,22 @@
   <button id="toMenu" class="ghost">Menu</button>
 </div>
 
-<script>window.APP_VERSION = '202612140231';</script>
-<script type="module" src="game.js?v=202612140231"></script>
+<script>window.APP_VERSION = '20261214024223';</script>
+<script type="module" src="game.js?v=20261214024223" onerror="window.__modFail=1"></script>
 <script>
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=202612140231').catch(()=>{});
+// if the game script never starts (load error, old cached mix), say so instead of staying on "Caricamento…"
+setTimeout(function () {
+  var b = document.getElementById('play');
+  if (!window.__game && b && b.textContent.indexOf('Caricamento') === 0) {
+    b.disabled = true; b.textContent = 'Errore di avvio';
+    var p = document.createElement('p'); p.className = 'help'; p.style.color = '#ff7aa8';
+    p.textContent = 'Il gioco non si è avviato. Chiudi e riapri la pagina, oppure ricaricala.';
+    b.insertAdjacentElement('afterend', p);
+  }
+}, 15000);
+</script>
+<script>
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=20261214024223').catch(()=>{});
 </script>
 </body>
 </html>
