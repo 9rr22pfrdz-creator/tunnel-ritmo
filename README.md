@@ -1,6 +1,6 @@
-# Tunnel del Ritmo 🎵⚔️ (v6)
+# Tunnel del Ritmo 🎵⚔️ (v7)
 
-Gioco ritmico per telefono in stile Fruit Ninja + Beat Saber: i blocchi arrivano dal fondo di un corridoio psichedelico e li tagli **strisciando il dito** quando toccano il loro quadrato, a tempo con i colpi della canzone "Dubstep instrumental".
+Gioco ritmico per telefono in stile Fruit Ninja + Beat Saber: i blocchi arrivano dal fondo di un corridoio psichedelico e li tagli **strisciando il dito** quando toccano il loro quadrato, a tempo con i colpi della canzone. Due canzoni: "Dubstep instrumental" e "Dubstep instrumental (v2)", ognuna in tre difficoltà.
 
 **Gioca:** https://9rr22pfrdz-creator.github.io/tunnel-ritmo/
 
@@ -15,8 +15,8 @@ Gioco ritmico per telefono in stile Fruit Ninja + Beat Saber: i blocchi arrivano
 - **Riferimento fisso:** una sola fascia luminosa sottile dipinta sulle pareti, sul pavimento e sul soffitto del corridoio, alla profondità di taglio. Non attraversa l'area di gioco.
 - L'ombra sul pavimento aiuta a capire dove arriva il blocco.
 - Ogni 10 di combo il moltiplicatore sale fino a x4.
-- **Facile:** 215 note (10 doppie), solo i colpi più forti, almeno 0,39 s tra un colpo e l'altro.
-- **Difficile:** 422 note (42 doppie, 110 alternanze veloci sinistra/destra), almeno 0,18 s.
+- **Facile / Medio / Difficile** per ogni canzone (vedi v7 sotto per i numeri). Medio è la vecchia Difficile.
+- **Note legate (v7):** blocchi uniti da una scia luminosa con le frecce. Si tagliano con un solo colpo veloce nel verso delle frecce, seguendo anche la curva.
 - Nel menu: velocità delle note (Lenta/Normale/Veloce) e calibrazione audio (±200 ms).
 
 ## Come sono fatte le mappe (`tools/gen_charts.py`)
@@ -45,6 +45,27 @@ L'elenco delle canzoni è in `songs.json`: ogni canzone ha id, titolo, file audi
 - Colonne (posizioni sinistra-destra): da molte posizioni sparse a 2 sole colonne, una a sinistra e una a destra (x = ±0.72), quindi nessuna nota al centro esatto. Le note singole consecutive alternano colonna; le doppie hanno una nota per colonna. Con le note più grandi, in verticale 4 colonne si sovrapporrebbero.
 - Righe (altezze): non ridotte; le altezze candidate includono tutte quelle di v5. L'altezza segue una scala dall'esterno (in alto/in basso) verso metà altezza, così le note in arrivo restano visibili. Note nascoste (con la nuova dimensione): v5 Difficile verticale 9,2% → v6 0%; ovunque 0%.
 - Tempi, numero di note (215 / 422) e doppie (10 / 42) invariati.
+
+## v7: seconda canzone, tre difficoltà, note legate, note visibili da lontano
+- **Seconda canzone:** "Dubstep instrumental (v2)" (179,5 s, ~124,5 BPM), analizzata da zero con lo stesso metodo multi-banda (`tools/gen_charts.py` + `tools/chartlib.py`).
+- **Tre difficoltà:** Facile resta Facile, la vecchia Difficile diventa **Medio** (stesse note, tolte solo quelle al posto delle note legate). Nuova **Difficile**: circa il doppio delle note di Medio, ~4,3 colpi al secondo, più doppie (due mani), raffiche veloci e molte note legate. Sempre sui colpi veri della canzone e senza note nascoste.
+
+| Canzone | Difficoltà | Note | Doppie | Note legate (gruppi) |
+|---|---|---|---|---|
+| Dubstep instrumental | Facile | 214 | 6 | 7 |
+| | Medio | 434 | 29 | 19 |
+| | Difficile | 845 | 80 | 48 |
+| Dubstep instrumental (v2) | Facile | 231 | 11 | 7 |
+| | Medio | 481 | 41 | 20 |
+| | Difficile | 850 | 82 | 48 |
+
+- **Note legate:** gruppi di 2–4 blocchi in rapidissima successione (30–70 ms l'uno dall'altro), messi dove la canzone ha raffiche veloci (rullate, hi-hat, bassi spezzati). Il primo blocco cade sul colpo vero. Orientamenti misti: in diagonale verso l'alto o il basso, verso l'interno o l'esterno, verticali; circa un terzo è leggermente curvo. Una scia luminosa mostra il percorso e le doppie frecce su ogni blocco il verso.
+  - **Regola:** il primo blocco si giudica come una nota normale (stesse finestre di tempo), ma il colpo deve andare nel verso delle frecce (±60°). Poi lo stesso colpo, senza staccare il dito, deve passare sugli altri blocchi in ordine entro 0,4 s. I blocchi legati prendono il giudizio del primo; a fine catena c'è un bonus.
+  - Verso sbagliato → tutta la catena mancata (DIREZIONE SBAGLIATA). Dito staccato o fermo prima della fine → i blocchi rimasti sono mancati (CATENA SPEZZATA).
+- **Più profondità:** i blocchi nascono molto più lontano (z = -150 invece di -75), il corridoio è lungo quasi il doppio e la nebbia è più lontana. Il tempo di avvicinamento cresce in proporzione: Facile 1,85 s, Medio 1,45 s, Difficile 1,30 s (v6: 1,25 / 0,95 s). Il piano di taglio resta a z = -6, quindi la sincronia non cambia.
+- **Blocchi più grandi e morbidi:** +11% rispetto a v6 (orizzontale ~79 → ~87 px, verticale ~92 → ~102 px), con angoli arrotondati, un leggero rigonfiamento a cuscino, riflesso lucido e bordo luminoso. Zona di taglio in proporzione: lama 61 → 68 px, metà nota minima 51 → 57 px.
+- **Ritmo della lama:** dopo aver tagliato un blocco, la stessa strisciata per 0,22 s non prende penalità "troppo presto" se sfiora il blocco successivo.
+- Record separati per canzone e difficoltà. I record della vecchia Difficile passano a Medio.
 
 ## Tecnica
 Three.js (in `vendor/`), un solo `game.js`, Web Audio API sincronizzato sul clock di `AudioContext`, scie delle lame su un canvas 2D. URL versionati e service worker per vedere subito gli aggiornamenti su iPhone. Da Safari: Condividi → Aggiungi alla schermata Home per giocarlo a tutto schermo.

@@ -8,8 +8,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#05010f">
 <title>Tunnel del Ritmo</title>
-<link rel="manifest" href="manifest.json?v=20261209235439">
-<link rel="stylesheet" href="style.css?v=20261209235439">
+<link rel="manifest" href="manifest.json?v=202612140231">
+<link rel="stylesheet" href="style.css?v=202612140231">
 </head>
 <body>
 <div id="game">
@@ -23,7 +23,7 @@
     <button id="pauseBtn" aria-label="Pausa">❚❚</button>
     <div id="comboBox"><div id="combo">0</div><div id="comboLabel">COMBO</div><div id="mult"></div></div>
     <div id="judge"></div>
-    <div id="hint" class="hint">Striscia il dito sulle note quando si accendono di bianco</div>
+    <div id="hint" class="hint">Striscia il dito sulle note quando si accendono di bianco. Note legate: un solo colpo veloce nel verso delle frecce</div>
   </div>
 </div>
 
@@ -40,7 +40,7 @@
     <input id="offset" type="range" min="-200" max="200" step="5" value="0">
     <small>Sposta a destra se le note arrivano <i>prima</i> della musica, a sinistra se arrivano dopo.</small>
   </div>
-  <p class="help">Taglia le note strisciando il dito quando si accendono di bianco, con tutte le dita che vuoi.<br>Un tocco fermo non taglia: serve una strisciata veloce. PC: trascina col mouse.</p>
+  <p class="help">Taglia le note strisciando il dito quando si accendono di bianco, con tutte le dita che vuoi.<br>Un tocco fermo non taglia: serve una strisciata veloce. PC: trascina col mouse.<br><b>Note legate</b> (con le frecce): tagliale tutte con un solo colpo veloce, nel verso delle frecce, seguendo anche la curva.</p>
   <p class="best" id="best"></p>
 </div>
 
@@ -66,10 +66,10 @@
   <button id="toMenu" class="ghost">Menu</button>
 </div>
 
-<script>window.APP_VERSION = '20261209235439';</script>
-<script type="module" src="game.js?v=20261209235439"></script>
+<script>window.APP_VERSION = '202612140231';</script>
+<script type="module" src="game.js?v=202612140231"></script>
 <script>
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=20261209235439').catch(()=>{});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js?v=202612140231').catch(()=>{});
 </script>
 </body>
 </html>

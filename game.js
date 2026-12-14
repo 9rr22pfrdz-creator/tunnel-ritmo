@@ -1,4 +1,4 @@
-import * as THREE from './vendor/three.module.min.js?v=20261209235439';
+import * as THREE from './vendor/three.module.min.js?v=202612140231';
 
 const V = window.APP_VERSION;
 const $ = id => document.getElementById(id);
@@ -9,15 +9,18 @@ const PERFECT = 0.09;        // perfect: +-90 ms
 const EARLY_GOOD = 0.13;     // good if up to 130 ms early (was 150)
 const LATE_GOOD = 0.25;      // good if up to 250 ms late (was 150)
 const EARLY_PEN = 0.12;      // swiping through a note 130-250 ms early = "troppo presto"
-const NOTE_SCALE = 1.28;     // v6: blocks +28% bigger on screen
-const BLADE_W = 61;          // blade half-width in screen px around the swipe (v3 8, v4 34, v5 48; v6 scaled with the notes)
-const MIN_HALF = 51;         // minimum note half-size for the hitbox (v4 34, v5 40; v6 scaled with the notes)
+const NOTE_SCALE = 1.42;     // v7: blocks +11% vs v6 (1.28), +42% vs v5
+const BLADE_W = 68;          // blade half-width in screen px around the swipe (v3 8, v4 34, v5 48, v6 61; v7 scaled with the notes)
+const MIN_HALF = 57;         // minimum note half-size for the hitbox (v5 40, v6 51; v7 scaled with the notes)
+const CHAIN_STEP = 0.8;      // linked notes: spacing in note sizes along the arrow (they overlap ~20%: each peeks out from behind the previous)
+const CHAIN_DIR_TOL = 60;    // degrees: the stroke through the first link must follow the arrow within +-60 deg
+const CHAIN_STROKE = 0.40;   // s: after cutting the first link, the same quick stroke must cut all the others within this time
 const EDGE_BONUS = 0.6;      // up to +60% hitbox for notes near the extreme left/right sides and corners
 // v4: the hit plane (perfect depth) is moved deeper into the corridor, so the perfect moment happens
 // while the block is still farther away. Audio timing is unchanged: the block is at HIT_Z exactly at n.t.
 const HIT_Z = -6;   // v5: halfway between v3 (0) and v4 (-12)
-const SPAWN_Z = -75, CAM_D = 22, FOV = 30;            // narrow FOV -> notes keep their size near the hit plane
-const MAX_NOTES = 64, MAX_SHARDS = 48, MAX_PARTS = 700, MAX_FLASH = 8;
+const SPAWN_Z = -150, CAM_D = 22, FOV = 30;           // v7: spawn twice as deep (v6 -75), with a longer approach time -> notes visible much earlier
+const MAX_NOTES = 96, MAX_SHARDS = 48, MAX_PARTS = 700, MAX_FLASH = 8;
 
 // ---------- state ----------
 let charts = null, audioBuf = null, ctx = null, analyser = null, freq = null, gain = null, src = null;
@@ -38,7 +41,7 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: devicePixelRatio <
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x05010f);
-const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 200);
+const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 420);
 camera.position.set(0, 0, CAM_D); camera.lookAt(0, 0, -1);
 scene.add(new THREE.AmbientLight(0xffffff, 0.6));
 const dirLight = new THREE.DirectionalLight(0xffffff, 1.6); dirLight.position.set(0.3, 1, 1); scene.add(dirLight);
@@ -63,13 +66,13 @@ const corridorMat = new THREE.ShaderMaterial({
       float hue=fract(across*.03+z*.006+uTime*.05+tz*.03);
       float floorBoost=floorF&&vW.y<0.?1.:.55;
       vec3 col=hsv(hue,.9,.07+.08*uPulse)+hsv(hue,.8,1.)*max(gx,gz)*(.55+.7*uPulse)*floorBoost+hsv(hue+.45,.6,1.)*beatLine*(.5+.6*uPulse)*floorBoost;
-      float fog=clamp(1.+z/85.,0.,1.); col*=fog*fog;
+      float fog=clamp(1.+z/185.,0.,1.); col*=fog*fog;
       col+=vec3(.6,.5,1.)*uFlash*.12*fog;
       col*=1.-.75*uDim; col=mix(col,vec3(.9,0.,.08)*fog,uMiss*.5);
       gl_FragColor=vec4(col,1.);
     }`
 });
-const CLEN = 120;
+const CLEN = 230;   // v7: longer corridor (v6 120) so the far notes still fly inside it
 const corridor = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), corridorMat); scene.add(corridor);
 corridorMat.side = THREE.BackSide;
 // fixed depth reference: one thin glowing band painted on the corridor surfaces (walls, floor, ceiling)
@@ -90,7 +93,33 @@ const depthRef = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), depthMa
 // Block timing cue: tone A (deep blue) far away -> tone B (hot pink) near the hit, brightness ramp near the end,
 // then a sudden WHITE flash peaking exactly at the perfect time. Per-instance: iShade (lighting) and iFlash (white amount).
 const BLOCK_A = new THREE.Color(0x1f3dff), BLOCK_B = new THREE.Color(0xff2ec4), WHITE = new THREE.Color(1, 1, 1);
-const noteGeo = new THREE.BoxGeometry(1, 1, 0.7);
+// v7: rounded, puffy block. A subdivided box whose vertices are pulled onto a rounded box (radius r) and then
+// inflated a little like a pillow; normals are averaged across face seams so the shading is soft.
+function puffyBox(w, h, d, r, bulge, bs = 4) {
+  const seg = 2 * bs + 2, g = new THREE.BoxGeometry(1, 1, 1, seg, seg, seg);
+  const e = [w / 2, h / 2, d / 2], pos = g.attributes.position, v = [0, 0, 0];
+  const remap = (c, ex) => {           // uniform grid -> dense near the edges (so the rounding is smooth)
+    const i = Math.round((c + 0.5) * seg);
+    if (i <= bs) return -ex + r * (1 - Math.cos(i / bs * Math.PI / 2));
+    if (i >= seg - bs) return ex - r * (1 - Math.cos((seg - i) / bs * Math.PI / 2));
+    return (-ex + r) + (i - bs) / (seg - 2 * bs) * 2 * (ex - r);
+  };
+  for (let k = 0; k < pos.count; k++) {
+    for (let a = 0; a < 3; a++) v[a] = remap(pos.getComponent(k, a), e[a]);
+    const inner = v.map((c, a) => Math.max(-(e[a] - r), Math.min(e[a] - r, c)));
+    const off = v.map((c, a) => c - inner[a]), l = Math.hypot(...off);
+    const p = l > 1e-6 ? inner.map((c, a) => c + off[a] / l * r) : v.slice();
+    const q = p.map((c, a) => c / e[a]);
+    const pillow = (a, b) => 1 + bulge * Math.max(0, 1 - q[a] * q[a]) * Math.max(0, 1 - q[b] * q[b]);
+    pos.setXYZ(k, p[0] * pillow(1, 2), p[1] * pillow(0, 2), p[2] * pillow(0, 1));
+  }
+  g.computeVertexNormals();
+  const nrm = g.attributes.normal, acc = new Map(), key = k => [0, 1, 2].map(a => Math.round(pos.getComponent(k, a) * 1e4)).join(',');
+  for (let k = 0; k < pos.count; k++) { const kk = key(k), o = acc.get(kk) || [0, 0, 0]; for (let a = 0; a < 3; a++) o[a] += nrm.getComponent(k, a); acc.set(kk, o); }
+  for (let k = 0; k < pos.count; k++) { const o = acc.get(key(k)), l = Math.hypot(...o) || 1; nrm.setXYZ(k, o[0] / l, o[1] / l, o[2] / l); }
+  return g;
+}
+const noteGeo = puffyBox(1, 1, 0.78, 0.26, 0.10);
 const noteMat = new THREE.ShaderMaterial({
   uniforms: { uA: { value: BLOCK_A }, uB: { value: BLOCK_B }, uLight: { value: new THREE.Vector3(0.25, 0.8, 1).normalize() } },
   vertexShader: `attribute float iShade, iFlash; varying float vShade, vFlash; varying vec3 vN;
@@ -100,7 +129,11 @@ const noteMat = new THREE.ShaderMaterial({
   fragmentShader: `uniform vec3 uA, uB, uLight; varying float vShade, vFlash; varying vec3 vN;
     void main(){ vec3 base=mix(uA,uB,vShade);
       float l=.55+.45*max(dot(normalize(vN),uLight),0.);
+      vec3 N=normalize(vN);
       vec3 col=base*l*(.7+.8*vShade)*(1.+1.6*vFlash);
+      float spec=pow(max(dot(N,normalize(uLight+vec3(0.,0.,1.))),0.),26.);      // soft glossy highlight (puffy look)
+      float rim=pow(1.-max(N.z,0.),2.2);                                         // bright soft edge
+      col+=vec3(1.,.92,1.)*spec*.55*(1.-vFlash)+base*rim*.9;
       col=mix(col, vec3(1.), vFlash*vFlash*(3.-2.*vFlash));
       gl_FragColor=vec4(col,1.); }`
 });
@@ -133,7 +166,7 @@ const att = {
 // floor shadows
 const shadowMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.5, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.55, depthWrite: false }), MAX_NOTES);
 // shards (half blocks)
-const halfGeo = new THREE.BoxGeometry(1, 0.5, 0.7); halfGeo.translate(0, 0.25, 0);
+const halfGeo = puffyBox(1, 0.5, 0.78, 0.2, 0.06, 3); halfGeo.translate(0, 0.25, 0);
 const shardMesh = new THREE.InstancedMesh(halfGeo, new THREE.MeshPhongMaterial({ color: 0xffffff, emissive: 0x444444 }), MAX_SHARDS);
 for (const m of [noteMesh, glowMesh, shadowMesh, shardMesh]) { m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.count = 0; scene.add(m); }
 const shards = Array.from({ length: MAX_SHARDS }, () => ({ life: 0, p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), c: new THREE.Color(), s: 1 }));
@@ -192,8 +225,22 @@ function layout() {
   for (const n of notes) placeNote(n);
 }
 function safeTop() { const d = document.createElement('div'); d.style.cssText = 'position:fixed;top:0;visibility:hidden;height:env(safe-area-inset-top)'; document.body.appendChild(d); const v = d.offsetHeight; d.remove(); return v; }
+// chain path direction: angle in screen degrees (y down); in tall screens the horizontal part is compressed
+// so the same chain shape fits (mirrors chartlib7.chain_dir)
+function chainDir(angDeg) {
+  const ax = Math.min(1, L.hx / L.hy), a = angDeg * Math.PI / 180;
+  const vx = Math.cos(a) * ax, vy = Math.sin(a), m = Math.hypot(vx, vy) || 1;
+  return [vx / m, vy / m];
+}
 function placeNote(n) {
   n.sx = L.cx + n.x / 0.85 * L.hx; n.sy = L.cy - n.y / 0.85 * L.hy;
+  if (n.c !== undefined) {
+    // linked note: k-th link sits CHAIN_STEP note sizes further along a (possibly curved) path from the head
+    const st = CHAIN_STEP * L.ns;
+    for (let k = 1; k <= n.ci; k++) { const [vx, vy] = chainDir(n.ca + (n.cc || 0) * (k - 1)); n.sx += vx * st; n.sy += vy * st; }
+    // local direction of the path at this link (arrow): toward the next link (for the last one: last step)
+    [n.dx, n.dy] = chainDir(n.ca + (n.cc || 0) * Math.max(0, n.ci - (n.ci === n.cn - 1 ? 1 : 0)));
+  }
   n.wx = (n.sx - L.w / 2) * L.wpp; n.wy = -(n.sy - L.h / 2) * L.wpp;
 }
 addEventListener('resize', layout);
@@ -265,7 +312,14 @@ document.querySelectorAll('.spd').forEach(b => {
 $('offset').value = calibMs; $('offv').textContent = calibMs + ' ms';
 $('offset').addEventListener('input', e => { calibMs = +e.target.value; $('offv').textContent = (calibMs > 0 ? '+' : '') + calibMs + ' ms'; localStorage.setItem('tr_off', calibMs); });
 function showBest() { const b = localStorage.getItem(bestKey()); $('best').textContent = b ? 'Record ' + diffLabel() + ': ' + (+b).toLocaleString('it-IT') : ''; }
-function bestKey() { return 'tr_best_v2_' + (songId === 'dubstep-instrumental' ? '' : songId + '_') + difficulty; }
+function bestKey() { return 'tr_best_v3_' + songId + '_' + difficulty; }
+// v7: the old "Difficile" is now "Medio" (same chart) -> carry the records over once
+if (!localStorage.getItem('tr_v7_migr')) {
+  const m = { facile: 'facile', difficile: 'medio' };
+  for (const k in m) { const v = localStorage.getItem('tr_best_v2_' + k); if (v) localStorage.setItem('tr_best_v3_dubstep-instrumental_' + m[k], v); }
+  if (localStorage.getItem('tr_diff') === 'difficile') { localStorage.setItem('tr_diff', 'medio'); difficulty = 'medio'; }
+  localStorage.setItem('tr_v7_migr', '1');
+}
 showBest();
 $('play').addEventListener('click', start);
 $('retry').addEventListener('click', start);
@@ -293,6 +347,9 @@ async function start() {
   const dd = diffData();
   approach = (dd.approach || 1.1) * speedMul;
   notes = dd.notes.map((n, i) => ({ ...n, i, state: 0, pen: false })).filter(n => n.t > t0 + 0.8);
+  const chainMap = {};
+  for (const n of notes) if (n.c !== undefined) (chainMap[n.c] = chainMap[n.c] || []).push(n);
+  for (const k in chainMap) { const arr = chainMap[k].sort((a, b) => a.ci - b.ci); if (arr[0].ci !== 0) arr.forEach(n => { n.state = 2; n.missT = -9; }); for (const n of arr) n.chain = arr; }
   notes.forEach(placeNote);
   beats = charts.beats; beatIdx = 0; nextIdx = 0;
   combo = maxCombo = score = perfect = good = missed = errors = 0; endTimer = 0;
@@ -329,7 +386,7 @@ game.addEventListener('pointermove', e => {
   const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
   for (const ev of (evs.length ? evs : [e])) bladeMove(b, ev.clientX, ev.clientY, ev.timeStamp || e.timeStamp);
 }, { passive: false });
-const endPtr = e => { const b = blades[e.pointerId]; if (b) { dying.push(b); delete blades[e.pointerId]; } };
+const endPtr = e => { const b = blades[e.pointerId]; if (b) { if (b.chain) chainFail(b.chain.notes, 'CATENA SPEZZATA', songTime()); dying.push(b); delete blades[e.pointerId]; } };
 game.addEventListener('pointerup', endPtr); game.addEventListener('pointercancel', endPtr);
 for (const ev of ['touchstart', 'touchmove', 'touchend']) game.addEventListener(ev, e => { if (e.target.id !== 'pauseBtn') e.preventDefault(); }, { passive: false });
 for (const ev of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu']) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
@@ -341,14 +398,61 @@ function bladeMove(b, x, y, t) {
   const dt = Math.max(1, t - last.t);
   b.len += dist;
   b.pts.push({ x, y, t });
-  if (dist / dt * 1000 >= minSpeed() && b.len >= 14) cutSegment(last.x, last.y, x, y, t);
+  const sp = dist / dt * 1000;
+  if (b.chain) { if (sp >= minSpeed() * 0.5) chainMove(b, last.x, last.y, x, y, t); return; }   // engaged blade only cuts its chain
+  if (sp >= minSpeed() && b.len >= 14) cutSegment(last.x, last.y, x, y, t, b);
+}
+// direction of the stroke over its last ~60 ms (more stable than a single pointer step)
+function strokeDir(b, x, y, t) {
+  // (always at least the previous point, so a slow event rate still gives a direction)
+  const np = b.pts.length; let p0 = b.pts[Math.max(0, np - 2)];
+  for (let i = np - 3; i >= 0; i--) { if (t - b.pts[i].t > 60) break; p0 = b.pts[i]; }
+  const vx = x - p0.x, vy = y - p0.y, l = Math.hypot(vx, vy) || 1;
+  return [vx / l, vy / l];
+}
+// ---------- linked notes (chains) ----------
+// Rule: the first link (head) is judged like a normal note, but the stroke must follow its arrow (+-60 deg).
+// Then the SAME fast stroke (finger down, no stopping) must pass through the other links in order within
+// CHAIN_STROKE seconds; they get the head's judgement. Wrong direction, lifting the finger, stopping or
+// running out of time breaks the chain: the links not cut yet count as missed.
+function chainMove(b, ax, ay, bx, by, perfMs) {
+  const ch = b.chain, T = songTime(perfMs);
+  const [sdx, sdy] = strokeDir(b, bx, by, perfMs);
+  while (ch.next < ch.notes.length) {
+    const n = ch.notes[ch.next];
+    if (n.state) { b.chain = null; return; }
+    const z = noteZ(n.t - T), [cx, cy] = screenAt(n, z);
+    // links sit close together, so their hit zone is a bit tighter than a normal note's and the stroke must
+    // actually reach each link along the path (a stroke that stops on the head does not cut the rest)
+    const r = (Math.max(noteScreenSize(n, z) * 0.5, MIN_HALF) + BLADE_W * 0.6) * edgeBonus(cx, cy);
+    const d = Math.min(segDist(cx, cy, ax, ay, bx, by), segDist(n.sx, n.sy, ax, ay, bx, by));
+    const reach = Math.max((bx - cx) * n.dx + (by - cy) * n.dy, (bx - n.sx) * n.dx + (by - n.sy) * n.dy);
+    const along = sdx * n.dx + sdy * n.dy;                 // curved paths: only "not going backwards" is required
+    if (window.__dbg) window.__dbg.push(['link', n.c, n.ci, Math.round(d), Math.round(r), +along.toFixed(2), Math.round(reach), Math.round(perfMs - ch.t0)]);
+    if (reach < -0.3 * L.ns) return;
+    if (d > r || along < Math.cos(80 * Math.PI / 180)) return;
+    hit(n, ch.isP ? 0 : PERFECT + 0.01, Math.atan2(-(by - ay), bx - ax), true);
+    ch.next++;
+  }
+  b.chain = null; b.lastHit = perfMs;
+  const bonus = 100 * ch.notes.length * multiplier(); score += bonus;
+  const h = ch.notes[ch.notes.length - 1];
+  texts.push({ x: h.sx, y: h.sy - L.ns * 0.95, s: 'CATENA x' + ch.notes.length, c: '120,255,160', life: 0.6 });
+  updateHud();
+}
+function chainFail(arr, text, T) {
+  let any = false;
+  if (window.__dbg) window.__dbg.push(['fail', arr[0].c, text, arr.map(n => n.state).join('')]);
+  for (const n of arr) if (!n.state) { n.state = 2; n.missT = T; missed++; any = true; }
+  for (const k in blades) if (blades[k].chain && blades[k].chain.notes === arr) blades[k].chain = null;
+  if (any) breakCombo(text);
 }
 function segDist(px, py, ax, ay, bx, by) {
   const vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
   const u = l2 ? Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / l2)) : 0;
   return Math.hypot(px - ax - u * vx, py - ay - u * vy);
 }
-function cutSegment(ax, ay, bx, by, perfMs) {
+function cutSegment(ax, ay, bx, by, perfMs, b) {
   const T = songTime(perfMs);
 
   const ang = Math.atan2(-(by - ay), bx - ax);
@@ -357,7 +461,7 @@ function cutSegment(ax, ay, bx, by, perfMs) {
     const n = notes[i];
     const dt = T - n.t;
     if (dt < -(EARLY_GOOD + EARLY_PEN)) break;
-    if (n.state || dt > LATE_GOOD) continue;
+    if (n.state || dt > LATE_GOOD || n.ci > 0) continue;      // chain links are only cut by the stroke that cut their head
     const z = noteZ(-dt);
     const [cx, cy] = screenAt(n, z);
     const sizePx = noteScreenSize(n, z);
@@ -367,11 +471,20 @@ function cutSegment(ax, ay, bx, by, perfMs) {
     cands.push({ n, dt, cost: d / r + Math.abs(dt) / LATE_GOOD });
   }
   if (!cands.length) return;
+  // follow-through: a stroke that has just cut a note is not punished for brushing the next (not yet ready) note
+  if (b && b.lastHit && perfMs - b.lastHit < 220) { for (let i = cands.length - 1; i >= 0; i--) if (cands[i].dt < -EARLY_GOOD) cands.splice(i, 1); if (!cands.length) return; }
   // one swipe = at most one note: the closest in space and timing (doubles are two notes at the same time,
   // but a single blade can't be in two places; the second finger handles the other one)
   cands.sort((a, b) => ((a.dt < -EARLY_GOOD) - (b.dt < -EARLY_GOOD)) || (a.cost - b.cost));   // hittable notes before 'too early' ones
   const { n, dt } = cands[0];
-  if (dt >= -EARLY_GOOD) hit(n, Math.abs(dt), ang);
+  if (dt >= -EARLY_GOOD && n.chain) {
+    const [sdx, sdy] = strokeDir(b, bx, by, perfMs);
+    if (window.__dbg) window.__dbg.push(['head', n.c, +(sdx * n.dx + sdy * n.dy).toFixed(2), Math.round(ax), Math.round(ay), Math.round(bx), Math.round(by), +dt.toFixed(3)]);
+    if (sdx * n.dx + sdy * n.dy < Math.cos(CHAIN_DIR_TOL * Math.PI / 180)) { chainFail(n.chain, 'DIREZIONE SBAGLIATA', T); return; }
+    hit(n, Math.abs(dt), ang); b.lastHit = perfMs;
+    b.chain = { notes: n.chain, next: 1, isP: Math.abs(dt) <= PERFECT, t0: perfMs };
+    chainMove(b, ax, ay, bx, by, perfMs);            // a fast stroke may already pass the next links in this step
+  } else if (dt >= -EARLY_GOOD) { hit(n, Math.abs(dt), ang); if (b) b.lastHit = perfMs; }
   else if (!n.pen) { n.pen = true; errors++; breakCombo('TROPPO PRESTO'); }
 }
 // extra hitbox near the extreme sides/corners: 0 in the central 55% of the screen, up to EDGE_BONUS at 80% toward
@@ -384,13 +497,13 @@ function edgeBonus(cx, cy) {
 
 // ---------- gameplay ----------
 function multiplier() { return 1 + Math.min(3, Math.floor(combo / 10)); }
-function hit(n, adt, ang) {
+function hit(n, adt, ang, quiet) {
   n.state = 1;
   const isP = adt <= PERFECT;
   isP ? perfect++ : good++;
   combo++; maxCombo = Math.max(maxCombo, combo);
   score += (isP ? 300 : 120) * multiplier();
-  texts.push({ x: n.sx, y: n.sy - L.ns * 0.7, s: isP ? 'PERFETTO' : 'BUONO', c: isP ? '255,255,90' : '90,255,255', life: 0.5 });
+  if (!quiet) texts.push({ x: n.sx, y: n.sy - L.ns * 0.7, s: isP ? 'PERFETTO' : 'BUONO', c: isP ? '255,255,90' : '90,255,255', life: 0.5 });
   burst(n, ang);
   const cb = $('comboBox'); cb.classList.add('bump'); setTimeout(() => cb.classList.remove('bump'), 80);
   updateHud();
@@ -440,9 +553,14 @@ function burst(n, ang) {
 function update(dt, T) {
   while (nextIdx < notes.length && (notes[nextIdx].state || T - notes[nextIdx].t > LATE_GOOD)) {
     const n = notes[nextIdx];
-    if (!n.state) { n.state = 2; n.missT = T; missed++; breakCombo('MANCATA'); }
+    if (!n.state) {
+      if (n.chain) chainFail(n.chain, n.ci === 0 ? 'MANCATA' : 'CATENA SPEZZATA', T);
+      else { n.state = 2; n.missT = T; missed++; breakCombo('MANCATA'); }
+    }
     nextIdx++;
   }
+  const nowMs = performance.now();
+  for (const k in blades) { const b = blades[k]; if (b.chain && nowMs - b.chain.t0 > CHAIN_STROKE * 1000) chainFail(b.chain.notes, 'CATENA SPEZZATA', T); }
   while (beatIdx < beats.length - 1 && beats[beatIdx + 1] <= T) beatIdx++;
   const P = beats[Math.min(beatIdx + 1, beats.length - 1)] - beats[beatIdx] || 0.476;
   corridorMat.uniforms.uLastBeat.value = beats[beatIdx]; corridorMat.uniforms.uP.value = P;
@@ -497,7 +615,7 @@ function frame(now) {
   depthMat.uniforms.uPulse.value = pulse;
 
   const s = L.ns * L.wpp;
-  let ni = 0;
+  let ni = 0; chainVis.length = 0;
   if (playing) {
     for (let i = Math.max(0, nextIdx - 6); i < notes.length && ni < MAX_NOTES; i++) {
       const n = notes[i];
@@ -519,7 +637,9 @@ function frame(now) {
       if (n.state === 2) fl *= Math.max(0, 1 - (T - n.missT) / 0.25);
       const breath = 1 + 0.16 * Math.exp(-Math.pow(ttl / 0.06, 2));                   // slight expand-contract around the hit
       const sc = s * (0.35 + 0.65 * fade) * breath * (n.state === 2 ? Math.max(0.01, 1 - (T - n.missT) / 0.25) : 1);
-      tmpE.set(0.25 * Math.sin(time * 3 + i), 0.25 * Math.cos(time * 2.4 + i), 0); tmpQ.setFromEuler(tmpE);
+      if (n.chain) tmpE.set(0, 0, 0); else tmpE.set(0.25 * Math.sin(time * 3 + i), 0.25 * Math.cos(time * 2.4 + i), 0);
+      tmpQ.setFromEuler(tmpE);
+      if (n.chain && n.state === 0) { const [cx, cy] = screenAt(n, z); chainVis.push({ n, x: cx, y: cy, sz: noteScreenSize(n, z) * (0.35 + 0.65 * fade), a: fade, fl }); }
       tmpP.set(n.wx * LAT, n.wy * LAT, z); tmpS.setScalar(sc * LAT);
       tmpM.compose(tmpP, tmpQ, tmpS); noteMesh.setMatrixAt(ni, tmpM);
       att.nShade.setX(ni, shade); att.nFlash.setX(ni, fl);
@@ -578,8 +698,44 @@ function drawTrail(b, now) {
     }
   }
 }
+const chainVis = [];
+// linked notes: glowing connector along the (curved) path + double chevrons showing the stroke direction
+function drawChains() {
+  if (!chainVis.length) return;
+  const by = {};
+  for (const v of chainVis) (by[v.n.c] = by[v.n.c] || []).push(v);
+  g2.lineCap = 'round'; g2.lineJoin = 'round';
+  for (const k in by) {
+    const vs = by[k].sort((a, b) => a.n.ci - b.n.ci), a = Math.min(...vs.map(v => v.a));
+    if (vs.length > 1) {
+      const path = () => {
+        g2.beginPath(); g2.moveTo(vs[0].x, vs[0].y);
+        for (let i = 1; i < vs.length - 1; i++) { const mx = (vs[i].x + vs[i + 1].x) / 2, my = (vs[i].y + vs[i + 1].y) / 2; g2.quadraticCurveTo(vs[i].x, vs[i].y, mx, my); }
+        g2.lineTo(vs[vs.length - 1].x, vs[vs.length - 1].y);
+      };
+      const w = vs[0].sz;
+      for (const [lw, col] of [[0.55, `rgba(80,255,200,${0.16 * a})`], [0.22, `rgba(140,255,220,${0.45 * a})`], [0.07, `rgba(230,255,245,${0.9 * a})`]]) {
+        g2.strokeStyle = col; g2.lineWidth = Math.max(1.5, w * lw); path(); g2.stroke();
+      }
+    }
+    for (const v of vs) {
+      const n = v.n, sz = v.sz, ang = Math.atan2(n.dy, n.dx);
+      g2.save(); g2.translate(v.x, v.y); g2.rotate(ang);
+      const u = sz * 0.17;
+      g2.lineWidth = Math.max(2, sz * 0.075);
+      for (const [off, alpha] of [[-u * 0.9, 0.75], [u * 0.5, 1]]) {
+        g2.strokeStyle = `rgba(20,0,40,${0.55 * v.a * alpha})`; g2.lineWidth = Math.max(3, sz * 0.12);
+        g2.beginPath(); g2.moveTo(off - u * 0.7, -u * 1.15); g2.lineTo(off + u * 0.55, 0); g2.lineTo(off - u * 0.7, u * 1.15); g2.stroke();
+        g2.strokeStyle = `rgba(255,255,255,${v.a * alpha})`; g2.lineWidth = Math.max(2, sz * 0.065);
+        g2.beginPath(); g2.moveTo(off - u * 0.7, -u * 1.15); g2.lineTo(off + u * 0.55, 0); g2.lineTo(off - u * 0.7, u * 1.15); g2.stroke();
+      }
+      g2.restore();
+    }
+  }
+}
 function drawFx(now, dt) {
   g2.clearRect(0, 0, L.w, L.h);
+  drawChains();
   for (const k in blades) drawTrail(blades[k], now);
   for (let i = dying.length - 1; i >= 0; i--) { drawTrail(dying[i], now); if (dying[i].pts.every(p => now - p.t >= TRAIL_MS)) dying.splice(i, 1); }
   g2.font = '900 18px -apple-system,system-ui,sans-serif'; g2.textAlign = 'center';
@@ -596,5 +752,5 @@ load();
 window.__v4 = { screenAt, noteZ, noteScreenSize, HIT_Z, LAT };
 window.__game = {
   get state() { return state; }, get T() { return songTime(); }, get notes() { return notes; }, get L() { return L; },
-  get stats() { return { combo, maxCombo, score, perfect, good, missed, errors, acc: accuracy() }; }, start, songTime
+  get stats() { return { combo, maxCombo, score, perfect, good, missed, errors, acc: accuracy() }; }, start, songTime, get blades() { return blades; }, chainDir
 };
